@@ -56,6 +56,8 @@
 
 #include <memory>
 
+#define CKF_MOCK_ERROR			(1UL << 31)
+
 class SoftHSM
 {
 public:
@@ -230,6 +232,12 @@ private:
 	// Is the SoftHSM PKCS #11 library initialised?
 	bool isInitialised;
 	bool isRemovable;
+	bool isMockError;
+	unsigned long mockErrorCode;
+	unsigned long mockErrorSleepTime;
+	std::string mockErrorFunction;
+	unsigned long mockTimes;
+	unsigned long mockOccurences;
 
 	SessionObjectStore* sessionObjectStore;
 	ObjectStore* objectStore;
@@ -629,5 +637,9 @@ private:
 	bool isMechanismPermitted(OSObject* key, CK_MECHANISM_TYPE mechanism);
 	void prepareSupportedMechanisms(std::map<std::string, CK_MECHANISM_TYPE> &t);
 	bool detectFork(void);
+	unsigned long mockAndSleep(const char* function);
+	void resetMock();
+	CK_RV parseMockParameters(const char* parameters);
+	template< typename T > std::string int_to_hex( T i );
 };
 
