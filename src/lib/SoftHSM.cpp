@@ -95,6 +95,7 @@
 #include "HandleManager.h"
 #include "P11Objects.h"
 #include "odd.h"
+#include "utils.h"
 
 #if defined(WITH_OPENSSL)
 #include "OSSLCryptoFactory.h"
@@ -105,6 +106,10 @@
 #include <stdlib.h>
 #include <algorithm>
 #include <stdexcept>
+#include <cerrno>
+#include <thread>
+#include <iomanip>
+#include <sstream>
 
 #ifdef _WIN32
 #include <process.h>
@@ -498,6 +503,7 @@ SoftHSM::SoftHSM()
 {
 	isInitialised = false;
 	isRemovable = false;
+	resetMock();
 	sessionObjectStore = NULL;
 	objectStore = NULL;
 	slotManager = NULL;
@@ -549,16 +555,22 @@ CK_RV SoftHSM::C_Initialize(CK_VOID_PTR pInitArgs)
 		return CKR_CRYPTOKI_ALREADY_INITIALIZED;
 	}
 
+	INFO_MSG("C_Initialize");
+
+	// Mock settings only live for one C_Initialize/C_Finalize cycle
+	resetMock();
+
 	// Do we have any arguments?
 	if (pInitArgs != NULL_PTR)
 	{
 		args = (CK_C_INITIALIZE_ARGS_PTR)pInitArgs;
 
-		// Must be set to NULL_PTR in this version of PKCS#11
+		// Must be set to NULL_PTR in this version of PKCS#11. As an extension,
+		// SoftHSM accepts a NUL-terminated mock configuration string.
 		if (args->pReserved != NULL_PTR)
 		{
-			ERROR_MSG("pReserved must be set to NULL_PTR");
-			return CKR_ARGUMENTS_BAD;
+			CK_RV mockRv = parseMockParameters((const char*)args->pReserved);
+			if (mockRv != CKR_OK) return mockRv;
 		}
 
 		// Can we spawn our own threads?
@@ -704,6 +716,10 @@ CK_RV SoftHSM::C_Initialize(CK_VOID_PTR pInitArgs)
 CK_RV SoftHSM::C_Finalize(CK_VOID_PTR pReserved)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// Must be set to NULL_PTR in this version of PKCS#11
 	if (pReserved != NULL_PTR) return CKR_ARGUMENTS_BAD;
@@ -736,6 +752,10 @@ CK_RV SoftHSM::C_Finalize(CK_VOID_PTR pReserved)
 CK_RV SoftHSM::C_GetInfo(CK_INFO_PTR pInfo)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 	if (pInfo == NULL_PTR) return CKR_ARGUMENTS_BAD;
 
 	pInfo->cryptokiVersion.major = CRYPTOKI_VERSION_MAJOR;
@@ -755,6 +775,10 @@ CK_RV SoftHSM::C_GetInfo(CK_INFO_PTR pInfo)
 CK_RV SoftHSM::C_GetSlotList(CK_BBOOL tokenPresent, CK_SLOT_ID_PTR pSlotList, CK_ULONG_PTR pulCount)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	return slotManager->getSlotList(objectStore, tokenPresent, pSlotList, pulCount);
 }
@@ -764,6 +788,10 @@ CK_RV SoftHSM::C_GetSlotInfo(CK_SLOT_ID slotID, CK_SLOT_INFO_PTR pInfo)
 {
 	CK_RV rv;
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	Slot* slot = slotManager->getSlot(slotID);
 	if (slot == NULL)
@@ -787,6 +815,10 @@ CK_RV SoftHSM::C_GetSlotInfo(CK_SLOT_ID slotID, CK_SLOT_INFO_PTR pInfo)
 CK_RV SoftHSM::C_GetTokenInfo(CK_SLOT_ID slotID, CK_TOKEN_INFO_PTR pInfo)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	Slot* slot = slotManager->getSlot(slotID);
 	if (slot == NULL)
@@ -1011,6 +1043,10 @@ void SoftHSM::prepareSupportedMechanisms(std::map<std::string, CK_MECHANISM_TYPE
 CK_RV SoftHSM::C_GetMechanismList(CK_SLOT_ID slotID, CK_MECHANISM_TYPE_PTR pMechanismList, CK_ULONG_PTR pulCount)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 	if (pulCount == NULL_PTR) return CKR_ARGUMENTS_BAD;
 
 	Slot* slot = slotManager->getSlot(slotID);
@@ -1071,6 +1107,10 @@ CK_RV SoftHSM::C_GetMechanismInfo(CK_SLOT_ID slotID, CK_MECHANISM_TYPE type, CK_
 #endif
 
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 	if (pInfo == NULL_PTR) return CKR_ARGUMENTS_BAD;
 
 	Slot* slot = slotManager->getSlot(slotID);
@@ -1595,6 +1635,10 @@ CK_RV SoftHSM::C_GetMechanismInfo(CK_SLOT_ID slotID, CK_MECHANISM_TYPE type, CK_
 CK_RV SoftHSM::C_InitToken(CK_SLOT_ID slotID, CK_UTF8CHAR_PTR pPin, CK_ULONG ulPinLen, CK_UTF8CHAR_PTR pLabel)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	Slot* slot = slotManager->getSlot(slotID);
 	if (slot == NULL)
@@ -1621,6 +1665,10 @@ CK_RV SoftHSM::C_InitToken(CK_SLOT_ID slotID, CK_UTF8CHAR_PTR pPin, CK_ULONG ulP
 CK_RV SoftHSM::C_InitPIN(CK_SESSION_HANDLE hSession, CK_UTF8CHAR_PTR pPin, CK_ULONG ulPinLen)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// Get the session
 	Session* session = (Session*)handleManager->getSession(hSession);
@@ -1648,6 +1696,10 @@ CK_RV SoftHSM::C_SetPIN(CK_SESSION_HANDLE hSession, CK_UTF8CHAR_PTR pOldPin, CK_
 	CK_RV rv = CKR_OK;
 
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// Get the session
 	Session* session = (Session*)handleManager->getSession(hSession);
@@ -1685,6 +1737,10 @@ CK_RV SoftHSM::C_SetPIN(CK_SESSION_HANDLE hSession, CK_UTF8CHAR_PTR pOldPin, CK_
 CK_RV SoftHSM::C_OpenSession(CK_SLOT_ID slotID, CK_FLAGS flags, CK_VOID_PTR pApplication, CK_NOTIFY notify, CK_SESSION_HANDLE_PTR phSession)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	Slot* slot = slotManager->getSlot(slotID);
 
@@ -1704,6 +1760,10 @@ CK_RV SoftHSM::C_OpenSession(CK_SLOT_ID slotID, CK_FLAGS flags, CK_VOID_PTR pApp
 CK_RV SoftHSM::C_CloseSession(CK_SESSION_HANDLE hSession)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// Get the session
 	Session* session = (Session*)handleManager->getSession(hSession);
@@ -1724,6 +1784,10 @@ CK_RV SoftHSM::C_CloseSession(CK_SESSION_HANDLE hSession)
 CK_RV SoftHSM::C_CloseAllSessions(CK_SLOT_ID slotID)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// Get the slot
 	Slot* slot = slotManager->getSlot(slotID);
@@ -1750,6 +1814,10 @@ CK_RV SoftHSM::C_CloseAllSessions(CK_SLOT_ID slotID)
 CK_RV SoftHSM::C_GetSessionInfo(CK_SESSION_HANDLE hSession, CK_SESSION_INFO_PTR pInfo)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// Get the session
 	Session* session = (Session*)handleManager->getSession(hSession);
@@ -1762,6 +1830,10 @@ CK_RV SoftHSM::C_GetSessionInfo(CK_SESSION_HANDLE hSession, CK_SESSION_INFO_PTR 
 CK_RV SoftHSM::C_GetOperationState(CK_SESSION_HANDLE hSession, CK_BYTE_PTR /*pOperationState*/, CK_ULONG_PTR /*pulOperationStateLen*/)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// Get the session
 	Session* session = (Session*)handleManager->getSession(hSession);
@@ -1774,6 +1846,10 @@ CK_RV SoftHSM::C_GetOperationState(CK_SESSION_HANDLE hSession, CK_BYTE_PTR /*pOp
 CK_RV SoftHSM::C_SetOperationState(CK_SESSION_HANDLE hSession, CK_BYTE_PTR /*pOperationState*/, CK_ULONG /*ulOperationStateLen*/, CK_OBJECT_HANDLE /*hEncryptionKey*/, CK_OBJECT_HANDLE /*hAuthenticationKey*/)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// Get the session
 	Session* session = (Session*)handleManager->getSession(hSession);
@@ -1788,6 +1864,10 @@ CK_RV SoftHSM::C_Login(CK_SESSION_HANDLE hSession, CK_USER_TYPE userType, CK_UTF
 	CK_RV rv = CKR_OK;
 
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// Get the session
 	Session* session = (Session*)handleManager->getSession(hSession);
@@ -1834,6 +1914,10 @@ CK_RV SoftHSM::C_Login(CK_SESSION_HANDLE hSession, CK_USER_TYPE userType, CK_UTF
 CK_RV SoftHSM::C_Logout(CK_SESSION_HANDLE hSession)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// Get the session
 	Session* session = (Session*)handleManager->getSession(hSession);
@@ -1869,6 +1953,10 @@ CK_RV SoftHSM::C_CreateObject(CK_SESSION_HANDLE hSession, CK_ATTRIBUTE_PTR pTemp
 CK_RV SoftHSM::C_CopyObject(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject, CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount, CK_OBJECT_HANDLE_PTR phNewObject)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	if (pTemplate == NULL_PTR && ulCount != 0) return CKR_ARGUMENTS_BAD;
 	if (phNewObject == NULL_PTR) return CKR_ARGUMENTS_BAD;
@@ -2053,6 +2141,10 @@ CK_RV SoftHSM::C_CopyObject(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject
 CK_RV SoftHSM::C_DestroyObject(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// Get the session
 	Session* session = (Session*)handleManager->getSession(hSession);
@@ -2099,6 +2191,10 @@ CK_RV SoftHSM::C_DestroyObject(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObj
 CK_RV SoftHSM::C_GetObjectSize(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject, CK_ULONG_PTR pulSize)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	if (pulSize == NULL) return CKR_ARGUMENTS_BAD;
 
@@ -2123,6 +2219,10 @@ CK_RV SoftHSM::C_GetObjectSize(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObj
 CK_RV SoftHSM::C_GetAttributeValue(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject, CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	if (pTemplate == NULL && ulCount != 0) return CKR_ARGUMENTS_BAD;
 
@@ -2170,6 +2270,10 @@ CK_RV SoftHSM::C_GetAttributeValue(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE 
 CK_RV SoftHSM::C_SetAttributeValue(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject, CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	if (pTemplate == NULL && ulCount != 0) return CKR_ARGUMENTS_BAD;
 
@@ -2221,6 +2325,10 @@ CK_RV SoftHSM::C_SetAttributeValue(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE 
 CK_RV SoftHSM::C_FindObjectsInit(CK_SESSION_HANDLE hSession, CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 	if (pTemplate == NULL_PTR && ulCount != 0) return CKR_ARGUMENTS_BAD;
 
 	// Get the session
@@ -2392,6 +2500,10 @@ CK_RV SoftHSM::C_FindObjectsInit(CK_SESSION_HANDLE hSession, CK_ATTRIBUTE_PTR pT
 CK_RV SoftHSM::C_FindObjects(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE_PTR phObject, CK_ULONG ulMaxObjectCount, CK_ULONG_PTR pulObjectCount)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 	if (phObject == NULL_PTR) return CKR_ARGUMENTS_BAD;
 	if (pulObjectCount == NULL_PTR) return CKR_ARGUMENTS_BAD;
 
@@ -2419,6 +2531,10 @@ CK_RV SoftHSM::C_FindObjects(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE_PTR ph
 CK_RV SoftHSM::C_FindObjectsFinal(CK_SESSION_HANDLE hSession)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// Get the session
 	Session* session = (Session*)handleManager->getSession(hSession);
@@ -2460,6 +2576,10 @@ static bool isSymMechanism(CK_MECHANISM_PTR pMechanism)
 CK_RV SoftHSM::SymEncryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism, CK_OBJECT_HANDLE hKey)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	if (pMechanism == NULL_PTR) return CKR_ARGUMENTS_BAD;
 
@@ -2813,6 +2933,10 @@ CK_RV SoftHSM::SymEncryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 CK_RV SoftHSM::AsymEncryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism, CK_OBJECT_HANDLE hKey)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	if (pMechanism == NULL_PTR) return CKR_ARGUMENTS_BAD;
 
@@ -3039,7 +3163,7 @@ static CK_RV AsymEncrypt(Session* session, CK_BYTE_PTR pData, CK_ULONG ulDataLen
 	AsymMech::Type mechanism = session->getMechanism();
 	MechanismParam* mechanismParam = session->getMechanismParam();
 	PublicKey* publicKey = session->getPublicKey();
-		
+
 	if (asymCrypto == NULL || !session->getAllowSinglePartOp() || publicKey == NULL)
 	{
 		session->resetOp();
@@ -3107,6 +3231,10 @@ static CK_RV AsymEncrypt(Session* session, CK_BYTE_PTR pData, CK_ULONG ulDataLen
 CK_RV SoftHSM::C_Encrypt(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData, CK_ULONG ulDataLen, CK_BYTE_PTR pEncryptedData, CK_ULONG_PTR pulEncryptedDataLen)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// Get the session
 	Session* session = (Session*)handleManager->getSession(hSession);
@@ -3213,6 +3341,10 @@ static CK_RV SymEncryptUpdate(Session* session, CK_BYTE_PTR pData, CK_ULONG ulDa
 CK_RV SoftHSM::C_EncryptUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData, CK_ULONG ulDataLen, CK_BYTE_PTR pEncryptedData, CK_ULONG_PTR pulEncryptedDataLen)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// Get the session
 	Session* session = (Session*)handleManager->getSession(hSession);
@@ -3318,6 +3450,10 @@ static CK_RV SymEncryptFinal(Session* session, CK_BYTE_PTR pEncryptedData, CK_UL
 CK_RV SoftHSM::C_EncryptFinal(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pEncryptedData, CK_ULONG_PTR pulEncryptedDataLen)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// Get the session
 	Session* session = (Session*)handleManager->getSession(hSession);
@@ -3343,6 +3479,10 @@ CK_RV SoftHSM::C_EncryptFinal(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pEncrypted
 CK_RV SoftHSM::SymDecryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism, CK_OBJECT_HANDLE hKey)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	if (pMechanism == NULL_PTR) return CKR_ARGUMENTS_BAD;
 
@@ -3697,6 +3837,10 @@ CK_RV SoftHSM::SymDecryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 CK_RV SoftHSM::AsymDecryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism, CK_OBJECT_HANDLE hKey)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	if (pMechanism == NULL_PTR) return CKR_ARGUMENTS_BAD;
 
@@ -3989,6 +4133,10 @@ static CK_RV AsymDecrypt(Session* session, CK_BYTE_PTR pEncryptedData, CK_ULONG 
 CK_RV SoftHSM::C_Decrypt(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pEncryptedData, CK_ULONG ulEncryptedDataLen, CK_BYTE_PTR pData, CK_ULONG_PTR pulDataLen)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// Get the session
 	Session* session = (Session*)handleManager->getSession(hSession);
@@ -4098,6 +4246,10 @@ static CK_RV SymDecryptUpdate(Session* session, CK_BYTE_PTR pEncryptedData, CK_U
 CK_RV SoftHSM::C_DecryptUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pEncryptedData, CK_ULONG ulEncryptedDataLen, CK_BYTE_PTR pData, CK_ULONG_PTR pDataLen)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// Get the session
 	Session* session = (Session*)handleManager->getSession(hSession);
@@ -4207,6 +4359,10 @@ static CK_RV SymDecryptFinal(Session* session, CK_BYTE_PTR pDecryptedData, CK_UL
 CK_RV SoftHSM::C_DecryptFinal(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData, CK_ULONG_PTR pDataLen)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// Get the session
 	Session* session = (Session*)handleManager->getSession(hSession);
@@ -4232,6 +4388,10 @@ CK_RV SoftHSM::C_DecryptFinal(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData, CK_
 CK_RV SoftHSM::C_DigestInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	if (pMechanism == NULL_PTR) return CKR_ARGUMENTS_BAD;
 
@@ -4306,6 +4466,10 @@ CK_RV SoftHSM::C_DigestInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechan
 CK_RV SoftHSM::C_Digest(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData, CK_ULONG ulDataLen, CK_BYTE_PTR pDigest, CK_ULONG_PTR pulDigestLen)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	if (pulDigestLen == NULL_PTR) return CKR_ARGUMENTS_BAD;
 	if (pData == NULL_PTR) return CKR_ARGUMENTS_BAD;
@@ -4369,6 +4533,10 @@ CK_RV SoftHSM::C_Digest(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData, CK_ULONG 
 CK_RV SoftHSM::C_DigestUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pPart, CK_ULONG ulPartLen)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	if (pPart == NULL_PTR) return CKR_ARGUMENTS_BAD;
 
@@ -4396,6 +4564,10 @@ CK_RV SoftHSM::C_DigestUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pPart, CK_
 CK_RV SoftHSM::C_DigestKey(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// Get the session
 	Session* session = (Session*)handleManager->getSession(hSession);
@@ -4476,6 +4648,10 @@ CK_RV SoftHSM::C_DigestKey(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject)
 CK_RV SoftHSM::C_DigestFinal(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pDigest, CK_ULONG_PTR pulDigestLen)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	if (pulDigestLen == NULL_PTR) return CKR_ARGUMENTS_BAD;
 
@@ -4557,6 +4733,10 @@ static bool isMacMechanism(CK_MECHANISM_PTR pMechanism)
 CK_RV SoftHSM::MacSignInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism, CK_OBJECT_HANDLE hKey)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	if (pMechanism == NULL_PTR) return CKR_ARGUMENTS_BAD;
 
@@ -4738,6 +4918,10 @@ CK_RV SoftHSM::MacSignInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechani
 CK_RV SoftHSM::AsymSignInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism, CK_OBJECT_HANDLE hKey)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	if (pMechanism == NULL_PTR) return CKR_ARGUMENTS_BAD;
 
@@ -5738,9 +5922,10 @@ static CK_RV AsymSign(Session* session, CK_BYTE_PTR pData, CK_ULONG ulDataLen, C
 CK_RV SoftHSM::C_Sign(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData, CK_ULONG ulDataLen, CK_BYTE_PTR pSignature, CK_ULONG_PTR pulSignatureLen)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
-
-	if (pData == NULL_PTR) return CKR_ARGUMENTS_BAD;
-	if (pulSignatureLen == NULL_PTR) return CKR_ARGUMENTS_BAD;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// Get the session
 	Session* session = (Session*)handleManager->getSession(hSession);
@@ -5817,6 +6002,10 @@ static CK_RV AsymSignUpdate(Session* session, CK_BYTE_PTR pPart, CK_ULONG ulPart
 CK_RV SoftHSM::C_SignUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pPart, CK_ULONG ulPartLen)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	if (pPart == NULL_PTR) return CKR_ARGUMENTS_BAD;
 
@@ -5940,6 +6129,10 @@ static CK_RV AsymSignFinal(Session* session, CK_BYTE_PTR pSignature, CK_ULONG_PT
 CK_RV SoftHSM::C_SignFinal(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pSignature, CK_ULONG_PTR pulSignatureLen)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	if (pulSignatureLen == NULL_PTR) return CKR_ARGUMENTS_BAD;
 
@@ -5968,6 +6161,10 @@ CK_RV SoftHSM::C_SignFinal(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pSignature, C
 CK_RV SoftHSM::C_SignRecoverInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR /*pMechanism*/, CK_OBJECT_HANDLE /*hKey*/)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// Get the session
 	Session* session = (Session*)handleManager->getSession(hSession);
@@ -5983,6 +6180,10 @@ CK_RV SoftHSM::C_SignRecoverInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR /*
 CK_RV SoftHSM::C_SignRecover(CK_SESSION_HANDLE hSession, CK_BYTE_PTR /*pData*/, CK_ULONG /*ulDataLen*/, CK_BYTE_PTR /*pSignature*/, CK_ULONG_PTR /*pulSignatureLen*/)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// Get the session
 	Session* session = (Session*)handleManager->getSession(hSession);
@@ -5995,6 +6196,10 @@ CK_RV SoftHSM::C_SignRecover(CK_SESSION_HANDLE hSession, CK_BYTE_PTR /*pData*/, 
 CK_RV SoftHSM::MacVerifyInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism, CK_OBJECT_HANDLE hKey)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	if (pMechanism == NULL_PTR) return CKR_ARGUMENTS_BAD;
 
@@ -6176,6 +6381,10 @@ CK_RV SoftHSM::MacVerifyInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMecha
 CK_RV SoftHSM::AsymVerifyInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism, CK_OBJECT_HANDLE hKey)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	if (pMechanism == NULL_PTR) return CKR_ARGUMENTS_BAD;
 
@@ -7101,9 +7310,11 @@ static CK_RV AsymVerify(Session* session, CK_BYTE_PTR pData, CK_ULONG ulDataLen,
 CK_RV SoftHSM::C_Verify(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData, CK_ULONG ulDataLen, CK_BYTE_PTR pSignature, CK_ULONG ulSignatureLen)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
-	if (pData == NULL_PTR) return CKR_ARGUMENTS_BAD;
-	if (pSignature == NULL_PTR) return CKR_ARGUMENTS_BAD;
 
 	// Get the session
 	Session* session = (Session*)handleManager->getSession(hSession);
@@ -7175,6 +7386,10 @@ static CK_RV AsymVerifyUpdate(Session* session, CK_BYTE_PTR pPart, CK_ULONG ulPa
 CK_RV SoftHSM::C_VerifyUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pPart, CK_ULONG ulPartLen)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	if (pPart == NULL_PTR) return CKR_ARGUMENTS_BAD;
 
@@ -7268,6 +7483,10 @@ static CK_RV AsymVerifyFinal(Session* session, CK_BYTE_PTR pSignature, CK_ULONG 
 CK_RV SoftHSM::C_VerifyFinal(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pSignature, CK_ULONG ulSignatureLen)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	if (pSignature == NULL_PTR) return CKR_ARGUMENTS_BAD;
 
@@ -7296,6 +7515,10 @@ CK_RV SoftHSM::C_VerifyFinal(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pSignature,
 CK_RV SoftHSM::C_VerifyRecoverInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR /*pMechanism*/, CK_OBJECT_HANDLE /*hKey*/)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// Get the session
 	Session* session = (Session*)handleManager->getSession(hSession);
@@ -7311,6 +7534,10 @@ CK_RV SoftHSM::C_VerifyRecoverInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR 
 CK_RV SoftHSM::C_VerifyRecover(CK_SESSION_HANDLE hSession, CK_BYTE_PTR /*pSignature*/, CK_ULONG /*ulSignatureLen*/, CK_BYTE_PTR /*pData*/, CK_ULONG_PTR /*pulDataLen*/)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// Get the session
 	Session* session = (Session*)handleManager->getSession(hSession);
@@ -7323,6 +7550,10 @@ CK_RV SoftHSM::C_VerifyRecover(CK_SESSION_HANDLE hSession, CK_BYTE_PTR /*pSignat
 CK_RV SoftHSM::C_DigestEncryptUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR /*pPart*/, CK_ULONG /*ulPartLen*/, CK_BYTE_PTR /*pEncryptedPart*/, CK_ULONG_PTR /*pulEncryptedPartLen*/)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// Get the session
 	Session* session = (Session*)handleManager->getSession(hSession);
@@ -7335,6 +7566,10 @@ CK_RV SoftHSM::C_DigestEncryptUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR /*p
 CK_RV SoftHSM::C_DecryptDigestUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR /*pPart*/, CK_ULONG /*ulPartLen*/, CK_BYTE_PTR /*pDecryptedPart*/, CK_ULONG_PTR /*pulDecryptedPartLen*/)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// Get the session
 	Session* session = (Session*)handleManager->getSession(hSession);
@@ -7347,6 +7582,10 @@ CK_RV SoftHSM::C_DecryptDigestUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR /*p
 CK_RV SoftHSM::C_SignEncryptUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR /*pPart*/, CK_ULONG /*ulPartLen*/, CK_BYTE_PTR /*pEncryptedPart*/, CK_ULONG_PTR /*pulEncryptedPartLen*/)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// Get the session
 	Session* session = (Session*)handleManager->getSession(hSession);
@@ -7359,6 +7598,10 @@ CK_RV SoftHSM::C_SignEncryptUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR /*pPa
 CK_RV SoftHSM::C_DecryptVerifyUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR /*pEncryptedPart*/, CK_ULONG /*ulEncryptedPartLen*/, CK_BYTE_PTR /*pPart*/, CK_ULONG_PTR /*pulPartLen*/)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// Get the session
 	Session* session = (Session*)handleManager->getSession(hSession);
@@ -7371,6 +7614,10 @@ CK_RV SoftHSM::C_DecryptVerifyUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR /*p
 CK_RV SoftHSM::C_GenerateKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism, CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount, CK_OBJECT_HANDLE_PTR phKey)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	if (pMechanism == NULL_PTR) return CKR_ARGUMENTS_BAD;
 	if (pTemplate == NULL_PTR && ulCount != 0) return CKR_ARGUMENTS_BAD;
@@ -7535,6 +7782,10 @@ CK_RV SoftHSM::C_GenerateKeyPair
 )
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	if (pMechanism == NULL_PTR) return CKR_ARGUMENTS_BAD;
 	if (pPublicKeyTemplate == NULL_PTR && ulPublicKeyAttributeCount != 0) return CKR_ARGUMENTS_BAD;
@@ -8050,7 +8301,7 @@ CK_RV SoftHSM::WrapKeyAsym
 			cipher->recyclePublicKey(publicKey);
 			CryptoFactory::i()->recycleAsymmetricAlgorithm(cipher);
 			return rv;
-		}	
+		}
 		if (keydata.size() > modulus_length - 2 - (2 * hashLen))
 		{
 			delete rsaOaepMechanismParam;
@@ -8180,6 +8431,10 @@ CK_RV SoftHSM::C_WrapKey
 )
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	if (pMechanism == NULL_PTR) return CKR_ARGUMENTS_BAD;
 	if (pulWrappedKeyLen == NULL_PTR) return CKR_ARGUMENTS_BAD;
@@ -8707,7 +8962,7 @@ CK_RV SoftHSM::UnwrapKeyAsym
 			CryptoFactory::i()->recycleAsymmetricAlgorithm(cipher);
 			return CKR_MECHANISM_INVALID;
 	}
-	
+
 	if (pMechanism->mechanism == CKM_RSA_PKCS_OAEP)
 	{
 		RSAOaepMechanismParam* rsaOaepMechanismParam = new RSAOaepMechanismParam;
@@ -8888,6 +9143,10 @@ CK_RV SoftHSM::C_UnwrapKey
 )
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	if (pMechanism == NULL_PTR) return CKR_ARGUMENTS_BAD;
 	if (pWrappedKey == NULL_PTR) return CKR_ARGUMENTS_BAD;
@@ -9277,6 +9536,10 @@ CK_RV SoftHSM::C_DeriveKey
 )
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	if (pMechanism == NULL_PTR) return CKR_ARGUMENTS_BAD;
 	if (pTemplate == NULL_PTR && ulCount != 0) return CKR_ARGUMENTS_BAD;
@@ -9457,6 +9720,10 @@ CK_RV SoftHSM::C_DeriveKey
 CK_RV SoftHSM::C_SeedRandom(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pSeed, CK_ULONG ulSeedLen)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	if (pSeed == NULL_PTR) return CKR_ARGUMENTS_BAD;
 
@@ -9479,6 +9746,10 @@ CK_RV SoftHSM::C_SeedRandom(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pSeed, CK_UL
 CK_RV SoftHSM::C_GenerateRandom(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pRandomData, CK_ULONG ulRandomLen)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	if (pRandomData == NULL_PTR) return CKR_ARGUMENTS_BAD;
 
@@ -9507,6 +9778,10 @@ CK_RV SoftHSM::C_GenerateRandom(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pRandomD
 CK_RV SoftHSM::C_GetFunctionStatus(CK_SESSION_HANDLE hSession)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// Get the session
 	Session* session = (Session*)handleManager->getSession(hSession);
@@ -9519,6 +9794,10 @@ CK_RV SoftHSM::C_GetFunctionStatus(CK_SESSION_HANDLE hSession)
 CK_RV SoftHSM::C_CancelFunction(CK_SESSION_HANDLE hSession)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// Get the session
 	Session* session = (Session*)handleManager->getSession(hSession);
@@ -9533,6 +9812,10 @@ CK_RV SoftHSM::C_WaitForSlotEvent(CK_FLAGS flags, CK_SLOT_ID_PTR /*pSlot*/, CK_V
 	if (!(flags & CKF_DONT_BLOCK)) return CKR_FUNCTION_NOT_SUPPORTED;
 
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	// SoftHSM slots don't change after it's initialised. With the
 	// exception of when a slot is initialised and then getSlotList() is
@@ -15400,6 +15683,10 @@ static CK_RV checkPQCKeyTemplate(CK_OBJECT_CLASS objClass, CK_KEY_TYPE keyType, 
 CK_RV SoftHSM::CreateObject(CK_SESSION_HANDLE hSession, CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount, CK_OBJECT_HANDLE_PTR phObject, int op)
 {
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
+	unsigned long mockReturnCode = this->mockAndSleep(__FUNCTION__);
+	if (mockReturnCode != CKR_OK) {
+		return mockReturnCode;
+	}
 
 	if (pTemplate == NULL_PTR && ulCount != 0) return CKR_ARGUMENTS_BAD;
 	if (phObject == NULL_PTR) return CKR_ARGUMENTS_BAD;
@@ -16362,7 +16649,7 @@ CK_RV SoftHSM::MechParamCheckRSAPKCSOAEP(CK_MECHANISM_PTR pMechanism)
 		return CKR_ARGUMENTS_BAD;
 	}
 	CK_RSA_PKCS_OAEP_PARAMS_PTR params = (CK_RSA_PKCS_OAEP_PARAMS_PTR)pMechanism->pParameter;
-	
+
 	if (params->source != CKZ_DATA_SPECIFIED)
 	{
 		ERROR_MSG("source must be CKZ_DATA_SPECIFIED");
@@ -16423,12 +16710,12 @@ CK_RV SoftHSM::BuildRSAOAEPParam(const CK_RSA_PKCS_OAEP_PARAMS *params,
 	{
 		ERROR_MSG("parameters is NULL for RSA OAEP encryption");
 	    return CKR_ARGUMENTS_BAD;
-	}  
+	}
 	if (params->source != CKZ_DATA_SPECIFIED)
 	{
 		ERROR_MSG("source must be CKZ_DATA_SPECIFIED");
 		return CKR_ARGUMENTS_BAD;
-	}  
+	}
 	if ((params->pSourceData == NULL) && (params->ulSourceDataLen != 0))
 	{
 		ERROR_MSG("pSourceData is NULL");
@@ -16520,7 +16807,7 @@ CK_RV SoftHSM::BuildRSAOAEPParam(const CK_RSA_PKCS_OAEP_PARAMS *params,
 	}
 	// copy label data to mechanismParam
 	mechanismParam->label = ByteString(reinterpret_cast<const unsigned char*>(params->pSourceData),params->ulSourceDataLen);
-	
+
 	return CKR_OK;
 }
 
@@ -16635,3 +16922,122 @@ CK_RV SoftHSM::generateSLHDSA
 	return rv;
 }
 #endif
+
+unsigned long SoftHSM::mockAndSleep(const char* function) {
+	DEBUG_MSG("Evaluating mock for function: %s, isMockError: %d, mockOccurences: %lu, mockTimes: %lu", function, isMockError, mockOccurences, mockTimes);
+	// mockTimes = N mocks the first N calls; 0 (default) mocks every call
+	if (mockTimes == 0 || mockOccurences < mockTimes) {
+		if (mockErrorSleepTime > 0 && (mockErrorFunction.compare(function) == 0)) {
+			DEBUG_MSG("%s is mocked, waiting %lums", function, mockErrorSleepTime);
+			std::this_thread::sleep_for(std::chrono::milliseconds(mockErrorSleepTime));
+			if (!isMockError) {
+				mockOccurences++;
+				return CKR_OK;
+			}
+		}
+		if (isMockError && (mockErrorFunction.compare(function) == 0)) {
+			DEBUG_MSG("%s is mocked, returning %s", function, int_to_hex(mockErrorCode).c_str());
+			mockOccurences++;
+		    return mockErrorCode;
+	    }
+	}
+
+	DEBUG_MSG("%s is NOT mocked", function);
+	return CKR_OK;
+}
+
+void SoftHSM::resetMock()
+{
+	isMockError = false;
+	mockErrorCode = CKR_CRYPTOKI_NOT_INITIALIZED;
+	mockErrorSleepTime = 0UL;
+	mockErrorFunction.clear();
+	mockTimes = 0UL;
+	mockOccurences = 0UL;
+}
+
+// Parse an unsigned number, rejecting signs, trailing garbage and overflow
+static bool parseMockNumber(const std::string& value, int base, unsigned long& number)
+{
+	if (value.empty() || value[0] == '-' || value[0] == '+') return false;
+
+	char* end = NULL;
+	errno = 0;
+	number = strtoul(value.c_str(), &end, base);
+	return errno == 0 && end != value.c_str() && *end == '\0';
+}
+
+// Parse the mock configuration given in CK_C_INITIALIZE_ARGS.pReserved:
+//   "mockErrorFunction=<C_xxx>;mockErrorCode=<hex CKR>;mockErrorSleepTime=<ms>;mockTimes=<n>"
+// mockErrorFunction is mandatory. Anything else is rejected with
+// CKR_ARGUMENTS_BAD, as the specification requires for a non-NULL pReserved.
+CK_RV SoftHSM::parseMockParameters(const char* parameters)
+{
+	const auto entries(utils::split(std::string(parameters), ';', utils::SPLIT_TRIMMED | utils::SPLIT_NO_EMPTY));
+	for (const std::string& entry : entries)
+	{
+		const auto parts(utils::split(entry, '=', utils::SPLIT_TRIMMED));
+		if (parts.size() != 2 || parts[0].empty() || parts[1].empty())
+		{
+			ERROR_MSG("Invalid mock parameter '%s', expected name=value", entry.c_str());
+			resetMock();
+			return CKR_ARGUMENTS_BAD;
+		}
+
+		const std::string& name = parts[0];
+		const std::string& value = parts[1];
+		bool valid = true;
+		if (name == "mockErrorFunction")
+		{
+			mockErrorFunction = value;
+		}
+		else if (name == "mockErrorCode")
+		{
+			valid = parseMockNumber(value, 16, mockErrorCode);
+			isMockError = valid;
+		}
+		else if (name == "mockErrorSleepTime")
+		{
+			valid = parseMockNumber(value, 10, mockErrorSleepTime);
+		}
+		else if (name == "mockTimes")
+		{
+			valid = parseMockNumber(value, 10, mockTimes);
+		}
+		else
+		{
+			ERROR_MSG("Unknown mock parameter '%s'", name.c_str());
+			resetMock();
+			return CKR_ARGUMENTS_BAD;
+		}
+
+		if (!valid)
+		{
+			ERROR_MSG("Invalid value '%s' for mock parameter '%s'", value.c_str(), name.c_str());
+			resetMock();
+			return CKR_ARGUMENTS_BAD;
+		}
+	}
+
+	if (mockErrorFunction.empty())
+	{
+		ERROR_MSG("pReserved must be set to NULL_PTR or to a mock configuration with mockErrorFunction");
+		resetMock();
+		return CKR_ARGUMENTS_BAD;
+	}
+
+	DEBUG_MSG("Mocking %s: errorCode=%s (enabled: %d), sleepTime=%lums, times=%lu",
+		mockErrorFunction.c_str(), int_to_hex(mockErrorCode).c_str(), isMockError, mockErrorSleepTime, mockTimes);
+	return CKR_OK;
+}
+
+template< typename T > std::string SoftHSM::int_to_hex( T i )
+{
+  std::stringstream stream;
+  stream << "0x"
+         << std::setfill('0')
+		 << std::setw(sizeof(T))
+         << std::hex
+		 << i;
+  return stream.str();
+}
