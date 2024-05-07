@@ -44,7 +44,9 @@ namespace OSSL
 #define EVP_des_ede_cfb() ((const EVP_CIPHER*) NULL)
 #define EVP_des_ede3_cfb() ((const EVP_CIPHER*) NULL)
 
-// The EC parameters are only encoded and decoded as a part of a key
+// Before API version 37 (v5.9.0) the EC parameters are only encoded and
+// decoded as a part of a key
+#if AWSLC_API_VERSION < 37
 static inline int i2d_ECPKParameters(const EC_GROUP* group, unsigned char** out)
 {
 	EC_KEY* key = EC_KEY_new();
@@ -76,5 +78,6 @@ static inline EC_GROUP* d2i_ECPKParameters(EC_GROUP** out, const unsigned char**
 
 	return group;
 }
+#endif
 
 #endif // !_SOFTHSM_V2_OSSLCOMP_H

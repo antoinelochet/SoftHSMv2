@@ -78,7 +78,6 @@ if(WITH_OPENSSL)
                         OSSLHMAC.cpp
                         OSSLMD5.cpp
                         OSSLRNG.cpp
-                        OSSLRSA.cpp
                         OSSLRSAKeyPair.cpp
                         OSSLSHA1.cpp
                         OSSLSHA224.cpp
@@ -120,6 +119,7 @@ if(WITH_OPENSSL)
                             openssl3/OSSLMLKEMPrivateKey.cpp
                             openssl3/OSSLMLKEMPublicKey.cpp
                             openssl3/OSSLPKey.cpp
+                            openssl3/OSSLRSA.cpp
                             openssl3/OSSLRSAPrivateKey.cpp
                             openssl3/OSSLRSAPublicKey.cpp
                             openssl3/OSSLSLHDSA.cpp
@@ -140,6 +140,7 @@ if(WITH_OPENSSL)
                             ossl_classic/OSSLECPublicKey.cpp
                             ossl_classic/OSSLEVPCMacAlgorithm.cpp
                             ossl_classic/OSSLEVPMacAlgorithm.cpp
+                            ossl_classic/OSSLRSA.cpp
                             ossl_classic/OSSLRSAPrivateKey.cpp
                             ossl_classic/OSSLRSAPublicKey.cpp
                             )

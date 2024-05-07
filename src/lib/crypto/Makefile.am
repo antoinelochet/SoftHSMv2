@@ -93,7 +93,6 @@ libsofthsm_crypto_la_SOURCES +=	OSSLAES.cpp \
 				OSSLHMAC.cpp \
 				OSSLMD5.cpp \
 				OSSLRNG.cpp \
-				OSSLRSA.cpp \
 				OSSLRSAKeyPair.cpp \
 				OSSLSHA1.cpp \
 				OSSLSHA224.cpp \
@@ -137,6 +136,7 @@ libsofthsm_crypto_la_SOURCES +=	openssl3/OSSLBackend.cpp \
 				openssl3/OSSLMLKEMPrivateKey.cpp \
 				openssl3/OSSLMLKEMPublicKey.cpp \
 				openssl3/OSSLPKey.cpp \
+				openssl3/OSSLRSA.cpp \
 				openssl3/OSSLRSAPrivateKey.cpp \
 				openssl3/OSSLRSAPublicKey.cpp \
 				openssl3/OSSLSLHDSA.cpp \
@@ -158,6 +158,7 @@ libsofthsm_crypto_la_SOURCES +=	ossl_classic/OSSLDHGen.cpp \
 				ossl_classic/OSSLECPublicKey.cpp \
 				ossl_classic/OSSLEVPCMacAlgorithm.cpp \
 				ossl_classic/OSSLEVPMacAlgorithm.cpp \
+				ossl_classic/OSSLRSA.cpp \
 				ossl_classic/OSSLRSAPrivateKey.cpp \
 				ossl_classic/OSSLRSAPublicKey.cpp
 endif
