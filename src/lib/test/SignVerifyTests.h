@@ -37,6 +37,7 @@
 #include "config.h"
 #include "TestsBase.h"
 #include <cppunit/extensions/HelperMacros.h>
+#include <vector>
 #ifdef WITH_OPENSSL
 	#include <openssl/opensslv.h>
 #endif
@@ -58,6 +59,10 @@ class SignVerifyTests : public TestsBase
 	CPPUNIT_TEST(testEdPublicKeyRawEcPoint);
 #endif
 	CPPUNIT_TEST(testMacSignVerify);
+	CPPUNIT_TEST(testAesGmacVectors);
+	CPPUNIT_TEST(testAesGmacInvalidParams);
+	CPPUNIT_TEST(testAesGmacMechanismAndKeyChecks);
+	CPPUNIT_TEST(testAesGmacLogoutEndsOperation);
 #ifdef WITH_ML_DSA
 	CPPUNIT_TEST_PARAMETERIZED(testMLDSASignVerify, {CKP_ML_DSA_44, CKP_ML_DSA_65, CKP_ML_DSA_87});
 	CPPUNIT_TEST(testMLDSAImportLengths);
@@ -98,6 +103,10 @@ public:
 	void testEdPublicKeyRawEcPoint();
 #endif
 	void testMacSignVerify();
+	void testAesGmacVectors();
+	void testAesGmacInvalidParams();
+	void testAesGmacMechanismAndKeyChecks();
+	void testAesGmacLogoutEndsOperation();
 #ifdef WITH_ML_DSA
 	void testMLDSASignVerify(CK_ULONG parameterSet);
 	void testMLDSAImportLengths();
@@ -151,6 +160,7 @@ protected:
 	CK_RV generateDes2Key(CK_SESSION_HANDLE hSession, CK_BBOOL bToken, CK_BBOOL bPrivate, CK_OBJECT_HANDLE &hKey);
 	CK_RV generateDes3Key(CK_SESSION_HANDLE hSession, CK_BBOOL bToken, CK_BBOOL bPrivate, CK_OBJECT_HANDLE &hKey);
 	CK_RV generateAesKey(CK_SESSION_HANDLE hSession, CK_BBOOL bToken, CK_BBOOL bPrivate, CK_OBJECT_HANDLE &hKey);
+	CK_RV importAesKey(CK_SESSION_HANDLE hSession, const std::vector<CK_BYTE>& value, CK_OBJECT_HANDLE &hKey);
 	void macSignVerify(CK_MECHANISM_TYPE mechanismType, CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hKey);
 };
 
