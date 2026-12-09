@@ -14,6 +14,7 @@
 
 #include "config.h"
 #include "TestsBase.h"
+#include <string>
 #include <vector>
 
 // Composite KEMs need ML-DSA, ML-KEM, ECC and EdDSA from OpenSSL
@@ -45,6 +46,7 @@ class EncapDecapTests : public TestsBase
 		CKP_COMP_KEM_MLKEM1024_X448, CKP_COMP_KEM_MLKEM1024_ECDH_P521});
 	CPPUNIT_TEST(testCompositeInvalid);
 	CPPUNIT_TEST(testCompositeImportLengths);
+	CPPUNIT_TEST(testCompositeKnownAnswers);
 #endif
 	CPPUNIT_TEST_SUITE_END();
 
@@ -64,6 +66,7 @@ public:
 	void testCompositeEncapsulationDecapsulation(CK_ULONG parameterSet);
 	void testCompositeInvalid();
 	void testCompositeImportLengths();
+	void testCompositeKnownAnswers();
 #endif
 
 protected:

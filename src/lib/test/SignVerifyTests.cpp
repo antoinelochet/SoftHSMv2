@@ -43,6 +43,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "SignVerifyTests.h"
+#ifdef P11_TEST_COMPOSITE
+#include "../crypto/test/CompositeKAT.h"
+#endif
 #if defined(WITH_SLH_DSA) && !defined(P11_SHARED_LIBRARY)
 #include <openssl/evp.h>
 #include <openssl/err.h>
@@ -3394,6 +3397,113 @@ void SignVerifyTests::testCompositeMechanismInfo()
 		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_GetMechanismInfo(m_initializedTokenSlotID, expected[i].type, &info) ));
 		CPPUNIT_ASSERT_EQUAL(expected[i].flags, info.flags & expected[i].flags);
 		CPPUNIT_ASSERT(info.ulMinKeySize > 0 && info.ulMinKeySize <= info.ulMaxKeySize);
+	}
+
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CloseSession(hSession) ));
+}
+#endif
+
+#ifdef P11_TEST_COMPOSITE
+
+/** Decode base64 into a byte vector. */
+static std::vector<CK_BYTE> katFromBase64(const char* text)
+{
+	std::vector<CK_BYTE> out;
+	unsigned int acc = 0;
+	int bits = 0;
+	for (const char* p = text; *p != '\0' && *p != '='; p++)
+	{
+		const char* alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+		const char* pos = strchr(alphabet, *p);
+		CPPUNIT_ASSERT(pos != NULL);
+		acc = (acc << 6) | (unsigned int)(pos - alphabet);
+		bits += 6;
+		if (bits >= 8)
+		{
+			bits -= 8;
+			out.push_back((CK_BYTE)((acc >> bits) & 0xff));
+		}
+	}
+	return out;
+}
+
+/** Import the published RFC 10073 keys and check the published signatures through the PKCS#11 interface. */
+void SignVerifyTests::testCompositeKnownAnswers()
+{
+	CK_SESSION_HANDLE hSession = openCompositeSession();
+	CK_OBJECT_CLASS publicClass = CKO_PUBLIC_KEY;
+	CK_OBJECT_CLASS privateClass = CKO_PRIVATE_KEY;
+	CK_KEY_TYPE keyType = CKK_COMP_SIG;
+	CK_BBOOL bTrue = CK_TRUE;
+	CK_BBOOL bFalse = CK_FALSE;
+
+	const CK_ULONG messageLen = (CK_ULONG)(sizeof(compositeSigKATMessage) - 1);
+	CK_BYTE_PTR message = (CK_BYTE_PTR)compositeSigKATMessage;
+	CK_SIGN_ADDITIONAL_CONTEXT withContext = { CKH_DETERMINISTIC_REQUIRED, (CK_BYTE_PTR)compositeSigKATContext, (CK_ULONG)(sizeof(compositeSigKATContext) - 1) };
+	CK_MECHANISM plain = { CKM_COMP_SIG, NULL_PTR, 0 };
+	CK_MECHANISM contextual = { CKM_COMP_SIG, &withContext, sizeof(withContext) };
+
+	for (const CompositeSigKAT& kat : compositeSigKATs)
+	{
+		std::string name(kat.name);
+		CK_ULONG parameterSet = kat.parameterSet;
+		std::vector<CK_BYTE> pk = katFromBase64(kat.pk);
+		std::vector<CK_BYTE> sk = katFromBase64(kat.sk);
+		std::vector<CK_BYTE> s = katFromBase64(kat.s);
+		std::vector<CK_BYTE> sWithContext = katFromBase64(kat.sWithContext);
+
+		CK_ATTRIBUTE publicKey[] = {
+			{ CKA_CLASS, &publicClass, sizeof(publicClass) },
+			{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+			{ CKA_PARAMETER_SET, &parameterSet, sizeof(parameterSet) },
+			{ CKA_VALUE, &pk[0], (CK_ULONG)pk.size() },
+			{ CKA_VERIFY, &bTrue, sizeof(bTrue) },
+			{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+			{ CKA_PRIVATE, &bFalse, sizeof(bFalse) },
+		};
+		CK_ATTRIBUTE privateKey[] = {
+			{ CKA_CLASS, &privateClass, sizeof(privateClass) },
+			{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+			{ CKA_PARAMETER_SET, &parameterSet, sizeof(parameterSet) },
+			{ CKA_VALUE, &sk[0], (CK_ULONG)sk.size() },
+			{ CKA_SIGN, &bTrue, sizeof(bTrue) },
+			{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+			{ CKA_PRIVATE, &bFalse, sizeof(bFalse) },
+		};
+		CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE, hPrk = CK_INVALID_HANDLE;
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CreateObject(hSession, publicKey, 7, &hPuk) ));
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CreateObject(hSession, privateKey, 7, &hPrk) ));
+
+		// Published signatures verify, one-shot and multipart; the context is part of what is signed
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_VerifyInit(hSession, &plain, hPuk) ));
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_Verify(hSession, message, messageLen, &s[0], (CK_ULONG)s.size()) ));
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_VerifyInit(hSession, &plain, hPuk) ));
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_VerifyUpdate(hSession, message, 10) ));
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_VerifyUpdate(hSession, message + 10, messageLen - 10) ));
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_VerifyFinal(hSession, &s[0], (CK_ULONG)s.size()) ));
+
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_VerifyInit(hSession, &contextual, hPuk) ));
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_Verify(hSession, message, messageLen, &sWithContext[0], (CK_ULONG)sWithContext.size()) ));
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_VerifyInit(hSession, &contextual, hPuk) ));
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_SIGNATURE_INVALID), CRYPTOKI_F_PTR( C_Verify(hSession, message, messageLen, &s[0], (CK_ULONG)s.size()) ));
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_VerifyInit(hSession, &plain, hPuk) ));
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_SIGNATURE_INVALID), CRYPTOKI_F_PTR( C_Verify(hSession, message, messageLen, &sWithContext[0], (CK_ULONG)sWithContext.size()) ));
+
+		// A flipped bit in the published signature is rejected
+		s[s.size() - 1] ^= 0x01;
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_VerifyInit(hSession, &plain, hPuk) ));
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_SIGNATURE_INVALID), CRYPTOKI_F_PTR( C_Verify(hSession, message, messageLen, &s[0], (CK_ULONG)s.size()) ));
+
+		// The imported private key signs for the published public key
+		std::vector<CK_BYTE> signature(64 * 1024);
+		CK_ULONG signatureLen = (CK_ULONG)signature.size();
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_SignInit(hSession, &contextual, hPrk) ));
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_Sign(hSession, message, messageLen, &signature[0], &signatureLen) ));
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_VerifyInit(hSession, &contextual, hPuk) ));
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_Verify(hSession, message, messageLen, &signature[0], signatureLen) ));
+
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_DestroyObject(hSession, hPuk) ));
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_DestroyObject(hSession, hPrk) ));
 	}
 
 	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CloseSession(hSession) ));

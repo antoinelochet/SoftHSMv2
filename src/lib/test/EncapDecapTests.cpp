@@ -13,6 +13,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "EncapDecapTests.h"
+#ifdef P11_TEST_COMPOSITE
+#include "../crypto/test/CompositeKAT.h"
+#endif
 #if defined(WITH_ML_KEM) && !defined(_WIN32) && !defined(P11_SHARED_LIBRARY)
 #include <dirent.h>
 #include <fcntl.h>
@@ -1075,6 +1078,133 @@ void EncapDecapTests::testCompositeImportLengths()
 	CK_ULONG unknownSet = 0x7fff;
 	publicKey[2].pValue = &unknownSet;
 	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_ATTRIBUTE_VALUE_INVALID), CRYPTOKI_F_PTR( C_CreateObject(hSession, publicKey, 7, &hKey) ));
+
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CloseSession(hSession) ));
+}
+#endif
+
+#ifdef P11_TEST_COMPOSITE
+
+/** Decode base64 into a byte vector. */
+static std::vector<CK_BYTE> katFromBase64(const char* text)
+{
+	std::vector<CK_BYTE> out;
+	unsigned int acc = 0;
+	int bits = 0;
+	for (const char* p = text; *p != '\0' && *p != '='; p++)
+	{
+		const char* alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+		const char* pos = strchr(alphabet, *p);
+		CPPUNIT_ASSERT(pos != NULL);
+		acc = (acc << 6) | (unsigned int)(pos - alphabet);
+		bits += 6;
+		if (bits >= 8)
+		{
+			bits -= 8;
+			out.push_back((CK_BYTE)((acc >> bits) & 0xff));
+		}
+	}
+	return out;
+}
+
+/** Import the published composite KEM keys and decapsulate the published ciphertexts. */
+void EncapDecapTests::testCompositeKnownAnswers()
+{
+	CK_SESSION_HANDLE hSession = openCompositeSession();
+	CK_OBJECT_CLASS publicClass = CKO_PUBLIC_KEY;
+	CK_OBJECT_CLASS privateClass = CKO_PRIVATE_KEY;
+	CK_OBJECT_CLASS secretClass = CKO_SECRET_KEY;
+	CK_KEY_TYPE keyType = CKK_COMP_KEM;
+	CK_KEY_TYPE aes = CKK_AES;
+	CK_BBOOL bTrue = CK_TRUE;
+	CK_BBOOL bFalse = CK_FALSE;
+	CK_MECHANISM mechanism = { CKM_COMP_KEM, NULL_PTR, 0 };
+
+	for (const CompositeKemKAT& kat : compositeKemKATs)
+	{
+		std::string name(kat.name);
+		CK_ULONG parameterSet = kat.parameterSet;
+		std::vector<CK_BYTE> ek = katFromBase64(kat.ek);
+		std::vector<CK_BYTE> dk = katFromBase64(kat.dk);
+		std::vector<CK_BYTE> c = katFromBase64(kat.c);
+		std::vector<CK_BYTE> k = katFromBase64(kat.k);
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, (size_t)32, k.size());
+
+		CK_ATTRIBUTE publicKey[] = {
+			{ CKA_CLASS, &publicClass, sizeof(publicClass) },
+			{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+			{ CKA_PARAMETER_SET, &parameterSet, sizeof(parameterSet) },
+			{ CKA_VALUE, &ek[0], (CK_ULONG)ek.size() },
+			{ CKA_ENCAPSULATE, &bTrue, sizeof(bTrue) },
+			{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+			{ CKA_PRIVATE, &bFalse, sizeof(bFalse) },
+		};
+		CK_ATTRIBUTE privateKey[] = {
+			{ CKA_CLASS, &privateClass, sizeof(privateClass) },
+			{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+			{ CKA_PARAMETER_SET, &parameterSet, sizeof(parameterSet) },
+			{ CKA_VALUE, &dk[0], (CK_ULONG)dk.size() },
+			{ CKA_DECAPSULATE, &bTrue, sizeof(bTrue) },
+			{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+			{ CKA_PRIVATE, &bFalse, sizeof(bFalse) },
+		};
+		CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE, hPrk = CK_INVALID_HANDLE;
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CreateObject(hSession, publicKey, 7, &hPuk) ));
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CreateObject(hSession, privateKey, 7, &hPrk) ));
+
+		// The published shared secret as an AES key gives the expected check value
+		CK_ATTRIBUTE expectedKey[] = {
+			{ CKA_CLASS, &secretClass, sizeof(secretClass) },
+			{ CKA_KEY_TYPE, &aes, sizeof(aes) },
+			{ CKA_VALUE, &k[0], (CK_ULONG)k.size() },
+			{ CKA_ENCRYPT, &bTrue, sizeof(bTrue) },
+			{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+			{ CKA_PRIVATE, &bFalse, sizeof(bFalse) },
+		};
+		CK_OBJECT_HANDLE hExpected = CK_INVALID_HANDLE;
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CreateObject(hSession, expectedKey, 6, &hExpected) ));
+		CK_BYTE expectedKCV[64];
+		CK_ATTRIBUTE expectedAttrib = { CKA_CHECK_VALUE, expectedKCV, sizeof(expectedKCV) };
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hExpected, &expectedAttrib, 1) ));
+		CPPUNIT_ASSERT_MESSAGE(name, expectedAttrib.ulValueLen > 0);
+
+		// Decapsulate the published ciphertext
+		CK_ATTRIBUTE secretAttribs[] = {
+			{ CKA_CLASS, &secretClass, sizeof(secretClass) },
+			{ CKA_KEY_TYPE, &aes, sizeof(aes) },
+			{ CKA_ENCRYPT, &bTrue, sizeof(bTrue) },
+		};
+		CK_OBJECT_HANDLE hSecret = CK_INVALID_HANDLE;
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_DecapsulateKey(hSession, &mechanism, hPrk, secretAttribs, 3, &c[0], (CK_ULONG)c.size(), &hSecret) ));
+		CK_BYTE kcv[64];
+		CK_ATTRIBUTE kcvAttrib = { CKA_CHECK_VALUE, kcv, sizeof(kcv) };
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hSecret, &kcvAttrib, 1) ));
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, expectedAttrib.ulValueLen, kcvAttrib.ulValueLen);
+		CPPUNIT_ASSERT_MESSAGE(name, memcmp(expectedKCV, kcv, kcvAttrib.ulValueLen) == 0);
+
+		// The published ciphertext has the size the public key announces
+		CK_ULONG ctLen = 0;
+		CK_OBJECT_HANDLE hEncap = CK_INVALID_HANDLE;
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_EncapsulateKey(hSession, &mechanism, hPuk, secretAttribs, 3, NULL_PTR, &ctLen, &hEncap) ));
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, (size_t)ctLen, c.size());
+
+		// Encapsulating to the imported public key gives a secret the imported private key recovers
+		std::vector<CK_BYTE> ct(ctLen);
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_EncapsulateKey(hSession, &mechanism, hPuk, secretAttribs, 3, &ct[0], &ctLen, &hEncap) ));
+		CK_OBJECT_HANDLE hRecovered = CK_INVALID_HANDLE;
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_DecapsulateKey(hSession, &mechanism, hPrk, secretAttribs, 3, &ct[0], ctLen, &hRecovered) ));
+		CK_BYTE encapKCV[64], recoveredKCV[64];
+		CK_ATTRIBUTE encapAttrib = { CKA_CHECK_VALUE, encapKCV, sizeof(encapKCV) };
+		CK_ATTRIBUTE recoveredAttrib = { CKA_CHECK_VALUE, recoveredKCV, sizeof(recoveredKCV) };
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hEncap, &encapAttrib, 1) ));
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hRecovered, &recoveredAttrib, 1) ));
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, encapAttrib.ulValueLen, recoveredAttrib.ulValueLen);
+		CPPUNIT_ASSERT_MESSAGE(name, memcmp(encapKCV, recoveredKCV, encapAttrib.ulValueLen) == 0);
+
+		CK_OBJECT_HANDLE all[] = { hPuk, hPrk, hExpected, hSecret, hEncap, hRecovered };
+		for (size_t i = 0; i < sizeof(all)/sizeof(all[0]); i++)
+			CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_DestroyObject(hSession, all[i]) ));
+	}
 
 	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CloseSession(hSession) ));
 }
