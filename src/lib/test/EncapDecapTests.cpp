@@ -14,7 +14,7 @@
 #include <string.h>
 #include "EncapDecapTests.h"
 #ifdef P11_TEST_COMPOSITE
-#include "../crypto/test/CompositeKAT.h"
+#include "../crypto/test/CompositeKemKAT.h"
 #endif
 #if defined(WITH_ML_KEM) && !defined(_WIN32) && !defined(P11_SHARED_LIBRARY)
 #include <dirent.h>
@@ -1166,7 +1166,7 @@ void EncapDecapTests::testCompositeKnownAnswers()
 
 		// CKA_PUBLIC_KEY_INFO of the imported public key is the SubjectPublicKeyInfo of the published certificate
 		std::string header;
-		for (const CompositeSpkiKAT& spki : compositeKemSpkiKATs)
+		for (const CompositeKemSpkiKAT& spki : compositeKemSpkiKATs)
 			if (name == spki.name) header = spki.header;
 		CPPUNIT_ASSERT_MESSAGE(name, header.size() > 0);
 		std::vector<CK_BYTE> expectedInfo = katFromHex(header.c_str());
