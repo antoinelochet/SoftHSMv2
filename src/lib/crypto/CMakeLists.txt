@@ -32,6 +32,10 @@ set(SOURCES AESKey.cpp
             GOSTPublicKey.cpp
             HashAlgorithm.cpp
             MacAlgorithm.cpp
+            MontgomeryParameters.cpp
+            MontgomeryPrivateKey.cpp
+            MontgomeryPublicKey.cpp
+            MontgomeryUtil.cpp
             MLDSAMechanismParam.cpp
             MLDSAParameters.cpp
             MLDSAPrivateKey.cpp
@@ -78,6 +82,10 @@ if(WITH_OPENSSL)
                         OSSLEDKeyPair.cpp
                         OSSLEDPrivateKey.cpp
                         OSSLEDPublicKey.cpp
+                        OSSLMontgomeryKeyPair.cpp
+                        OSSLMontgomeryPrivateKey.cpp
+                        OSSLMontgomeryPublicKey.cpp
+                        OSSLMontgomery.cpp
                         OSSLEVPCMacAlgorithm.cpp
                         OSSLEVPHashAlgorithm.cpp
                         OSSLEVPMacAlgorithm.cpp
@@ -144,6 +152,10 @@ if(WITH_BOTAN)
                         BotanEDKeyPair.cpp
                         BotanEDPrivateKey.cpp
                         BotanEDPublicKey.cpp
+                        BotanMontgomeryKeyPair.cpp
+                        BotanMontgomeryPrivateKey.cpp
+                        BotanMontgomeryPublicKey.cpp
+                        BotanMontgomery.cpp
                         BotanGOST.cpp
                         BotanGOSTKeyPair.cpp
                         BotanGOSTPrivateKey.cpp

@@ -61,6 +61,7 @@
 #include "BotanMAC.h"
 #ifdef WITH_EDDSA
 #include "BotanEDDSA.h"
+#include "BotanMontgomery.h"
 #endif
 
 // Constructor
@@ -154,6 +155,8 @@ AsymmetricAlgorithm* BotanCryptoFactory::getAsymmetricAlgorithm(AsymAlgo::Type a
 #ifdef WITH_EDDSA
 		case AsymAlgo::EDDSA:
 			return new BotanEDDSA();
+		case AsymAlgo::Montgomery:
+			return new BotanMontgomery();
 #endif
 		default:
 			// No algorithm implementation is available

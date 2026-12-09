@@ -63,6 +63,7 @@
 #endif
 #ifdef WITH_EDDSA
 #include "OSSLEDDSA.h"
+#include "OSSLMontgomery.h"
 #endif
 #ifdef WITH_ML_DSA
 #include "OSSLMLDSA.h"
@@ -368,6 +369,8 @@ AsymmetricAlgorithm* OSSLCryptoFactory::getAsymmetricAlgorithm(AsymAlgo::Type al
 #ifdef WITH_EDDSA
 		case AsymAlgo::EDDSA:
 			return new OSSLEDDSA();
+		case AsymAlgo::Montgomery:
+			return new OSSLMontgomery();
 #endif
 #ifdef WITH_ML_DSA
 		case AsymAlgo::MLDSA:
