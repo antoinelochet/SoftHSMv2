@@ -4,44 +4,38 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 /*****************************************************************************
- CompositeTests.h
+ CompositeSigTests.h
 
- Contains test cases to test the composite signature and KEM algorithms
+ Contains test cases to test the composite signature algorithms
  *****************************************************************************/
 
-#ifndef _SOFTHSM_V2_COMPOSITETESTS_H
-#define _SOFTHSM_V2_COMPOSITETESTS_H
+#ifndef _SOFTHSM_V2_COMPOSITESIGTESTS_H
+#define _SOFTHSM_V2_COMPOSITESIGTESTS_H
 
 #include <cppunit/extensions/HelperMacros.h>
 #include "AsymmetricAlgorithm.h"
 
-class CompositeTests : public CppUnit::TestFixture
+class CompositeSigTests : public CppUnit::TestFixture
 {
-	CPPUNIT_TEST_SUITE(CompositeTests);
+	CPPUNIT_TEST_SUITE(CompositeSigTests);
 	CPPUNIT_TEST(testSigKeyGeneration);
 	CPPUNIT_TEST(testSigSignVerify);
 	CPPUNIT_TEST(testSigExternalHash);
 	CPPUNIT_TEST(testSigRejectsModifiedInput);
 	CPPUNIT_TEST(testSigSerialisation);
 	CPPUNIT_TEST(testSigKnownAnswers);
-	CPPUNIT_TEST(testKemRoundTrip);
-	CPPUNIT_TEST(testKemRejectsModifiedInput);
-	CPPUNIT_TEST(testKemKnownAnswers);
 	CPPUNIT_TEST(testPublicKeyInfo);
 	CPPUNIT_TEST(testKeyTypeIsEnforced);
 	CPPUNIT_TEST_SUITE_END();
 
 public:
-	CompositeTests() : composite(NULL) {}
+	CompositeSigTests() : composite(NULL) {}
 	void testSigKeyGeneration();
 	void testSigSignVerify();
 	void testSigExternalHash();
 	void testSigRejectsModifiedInput();
 	void testSigSerialisation();
 	void testSigKnownAnswers();
-	void testKemRoundTrip();
-	void testKemRejectsModifiedInput();
-	void testKemKnownAnswers();
 	void testPublicKeyInfo();
 	void testKeyTypeIsEnforced();
 
@@ -52,4 +46,4 @@ private:
 	AsymmetricAlgorithm* composite;
 };
 
-#endif // !_SOFTHSM_V2_COMPOSITETESTS_H
+#endif // !_SOFTHSM_V2_COMPOSITESIGTESTS_H
