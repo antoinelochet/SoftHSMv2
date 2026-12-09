@@ -42,6 +42,7 @@
 #define P11_TEST_COMPOSITE
 #endif
 #include <cppunit/extensions/HelperMacros.h>
+#include <string>
 #include <vector>
 #ifdef WITH_OPENSSL
 	#include <openssl/opensslv.h>
@@ -100,6 +101,7 @@ class SignVerifyTests : public TestsBase
 	CPPUNIT_TEST(testCompositeInvalid);
 	CPPUNIT_TEST(testCompositeImportLengths);
 	CPPUNIT_TEST(testCompositeMechanismInfo);
+	CPPUNIT_TEST(testCompositeKnownAnswers);
 #endif
 	CPPUNIT_TEST(testSignInitWrongKeyType);
 	CPPUNIT_TEST(testVerifyInitWrongKeyType);
@@ -152,6 +154,7 @@ public:
 	void testCompositeInvalid();
 	void testCompositeImportLengths();
 	void testCompositeMechanismInfo();
+	void testCompositeKnownAnswers();
 #endif
 	void testSignInitWrongKeyType();
 	void testVerifyInitWrongKeyType();
