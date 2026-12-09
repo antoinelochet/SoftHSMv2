@@ -95,6 +95,7 @@ class SignVerifyTests : public TestsBase
 	CPPUNIT_TEST(testCompositeImportLengths);
 	CPPUNIT_TEST(testCompositeMechanismInfo);
 	CPPUNIT_TEST(testCompositeKnownAnswers);
+	CPPUNIT_TEST(testCompositeFindObjects);
 #endif
 	CPPUNIT_TEST(testSignInitWrongKeyType);
 	CPPUNIT_TEST(testVerifyInitWrongKeyType);
@@ -138,6 +139,7 @@ public:
 	void testCompositeImportLengths();
 	void testCompositeMechanismInfo();
 	void testCompositeKnownAnswers();
+	void testCompositeFindObjects();
 #endif
 	void testSignInitWrongKeyType();
 	void testVerifyInitWrongKeyType();

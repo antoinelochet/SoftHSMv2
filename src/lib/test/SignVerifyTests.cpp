@@ -3508,4 +3508,70 @@ void SignVerifyTests::testCompositeKnownAnswers()
 
 	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CloseSession(hSession) ));
 }
+
+/** Composite keys are found by class, key type, parameter set, label/id and public value. */
+void SignVerifyTests::testCompositeFindObjects()
+{
+	CK_SESSION_HANDLE hSession = openCompositeSession();
+	CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE, hPrk = CK_INVALID_HANDLE;
+	CK_OBJECT_HANDLE hOtherPuk = CK_INVALID_HANDLE, hOtherPrk = CK_INVALID_HANDLE;
+
+	// generateComposite labels every key with the same label and id
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), generateComposite(CKP_COMP_SIG_MLDSA44_ED25519_SHA512, hSession, IN_SESSION, IS_PUBLIC, IN_SESSION, IS_PUBLIC, hPuk, hPrk));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), generateComposite(CKP_COMP_SIG_MLDSA65_ED25519_SHA512, hSession, IN_SESSION, IS_PUBLIC, IN_SESSION, IS_PUBLIC, hOtherPuk, hOtherPrk));
+
+	CK_KEY_TYPE keyType = CKK_COMP_SIG;
+	CK_ULONG parameterSet = CKP_COMP_SIG_MLDSA44_ED25519_SHA512;
+	CK_OBJECT_CLASS publicClass = CKO_PUBLIC_KEY;
+	CK_OBJECT_CLASS privateClass = CKO_PRIVATE_KEY;
+	CK_BYTE id[] = { 123 };
+
+	// Key type alone finds all four
+	CK_ATTRIBUTE byType[] = { { CKA_KEY_TYPE, &keyType, sizeof(keyType) } };
+	CK_OBJECT_HANDLE found[16];
+	CK_ULONG count = 0;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_FindObjectsInit(hSession, byType, 1) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_FindObjects(hSession, found, 16, &count) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_FindObjectsFinal(hSession) ));
+	CPPUNIT_ASSERT_EQUAL((CK_ULONG)4, count);
+
+	// Parameter set and class find one
+	CK_ATTRIBUTE bySet[] = {
+		{ CKA_CLASS, &publicClass, sizeof(publicClass) },
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+		{ CKA_PARAMETER_SET, &parameterSet, sizeof(parameterSet) },
+	};
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_FindObjectsInit(hSession, bySet, 3) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_FindObjects(hSession, found, 16, &count) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_FindObjectsFinal(hSession) ));
+	CPPUNIT_ASSERT_EQUAL((CK_ULONG)1, count);
+	CPPUNIT_ASSERT(found[0] == hPuk);
+
+	bySet[0].pValue = &privateClass;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_FindObjectsInit(hSession, bySet, 3) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_FindObjects(hSession, found, 16, &count) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_FindObjectsFinal(hSession) ));
+	CPPUNIT_ASSERT_EQUAL((CK_ULONG)1, count);
+	CPPUNIT_ASSERT(found[0] == hPrk);
+
+	// The public value finds the public key
+	CK_BYTE value[4096];
+	CK_ATTRIBUTE getValue = { CKA_VALUE, value, sizeof(value) };
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hPuk, &getValue, 1) ));
+	CK_ATTRIBUTE byValue[] = { { CKA_VALUE, value, getValue.ulValueLen } };
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_FindObjectsInit(hSession, byValue, 1) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_FindObjects(hSession, found, 16, &count) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_FindObjectsFinal(hSession) ));
+	CPPUNIT_ASSERT_EQUAL((CK_ULONG)1, count);
+	CPPUNIT_ASSERT(found[0] == hPuk);
+
+	// The id is shared by all four
+	CK_ATTRIBUTE byId[] = { { CKA_ID, id, sizeof(id) } };
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_FindObjectsInit(hSession, byId, 1) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_FindObjects(hSession, found, 16, &count) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_FindObjectsFinal(hSession) ));
+	CPPUNIT_ASSERT_EQUAL((CK_ULONG)4, count);
+
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CloseSession(hSession) ));
+}
 #endif
