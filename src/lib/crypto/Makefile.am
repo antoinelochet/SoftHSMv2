@@ -32,6 +32,9 @@ libsofthsm_crypto_la_SOURCES =	AESKey.cpp \
 				GOSTPrivateKey.cpp \
 				HashAlgorithm.cpp \
 				MacAlgorithm.cpp \
+				CompositeKeys.cpp \
+				CompositeParameters.cpp \
+				CompositeUtil.cpp \
 				MLDSAMechanismParam.cpp \
 				MLDSAParameters.cpp \
 				MLDSAPrivateKey.cpp \
@@ -127,6 +130,7 @@ libsofthsm_crypto_la_SOURCES +=	openssl3/OSSLBackend.cpp \
 				openssl3/OSSLECPrivateKey.cpp \
 				openssl3/OSSLECPublicKey.cpp \
 				openssl3/OSSLEVPMac.cpp \
+				openssl3/OSSLComposite.cpp \
 				openssl3/OSSLMLDSA.cpp \
 				openssl3/OSSLMLDSAKeyPair.cpp \
 				openssl3/OSSLMLDSAPrivateKey.cpp \

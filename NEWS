@@ -1,5 +1,13 @@
 NEWS for SoftHSM -- History of user visible changes
 
+Unreleased
+
+* Added the composite signature (CKM_COMP_SIG_KEY_PAIR_GEN, CKM_COMP_SIG,
+  CKM_COMP_SIG_EXTERNAL_HASH) and composite KEM (CKM_COMP_KEM_KEY_PAIR_GEN,
+  CKM_COMP_KEM) mechanisms of the PKCS#11 3.3 draft (RFC 10073 and
+  draft-ietf-lamps-pq-composite-kem). Requires OpenSSL 3.5 or later with
+  ML-DSA, ML-KEM, ECC and EdDSA enabled. The draft may still change.
+
 SoftHSM 2.7.0 - 2026-01-20
 
 * Various other build, docs, CI and test fixes and improvements

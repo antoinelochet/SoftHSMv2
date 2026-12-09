@@ -36,6 +36,11 @@
 
 #include "config.h"
 #include "TestsBase.h"
+
+// Composite signatures need ML-DSA, ML-KEM, ECC and EdDSA from OpenSSL
+#if defined(WITH_OPENSSL) && defined(WITH_ML_DSA) && defined(WITH_ML_KEM) && defined(WITH_ECC) && defined(WITH_EDDSA)
+#define P11_TEST_COMPOSITE
+#endif
 #include <cppunit/extensions/HelperMacros.h>
 #include <vector>
 #ifdef WITH_OPENSSL
@@ -78,6 +83,23 @@ class SignVerifyTests : public TestsBase
 	CPPUNIT_TEST(testHashSLHDSASignVerifyMismatchedParams);
 	CPPUNIT_TEST(testHashSLHDSAInvalidParams);
 	CPPUNIT_TEST(testHashSLHDSAWrongDigestLength);
+#endif
+#ifdef P11_TEST_COMPOSITE
+	CPPUNIT_TEST_PARAMETERIZED(testCompositeSignVerify, {
+		CKP_COMP_SIG_MLDSA44_RSA2048_PSS_SHA256, CKP_COMP_SIG_MLDSA44_RSA2048_PKCS15_SHA256,
+		CKP_COMP_SIG_MLDSA44_ED25519_SHA512, CKP_COMP_SIG_MLDSA44_ECDSA_P256_SHA256,
+		CKP_COMP_SIG_MLDSA65_RSA3072_PSS_SHA512, CKP_COMP_SIG_MLDSA65_RSA3072_PKCS15_SHA512,
+		CKP_COMP_SIG_MLDSA65_RSA4096_PSS_SHA512, CKP_COMP_SIG_MLDSA65_RSA4096_PKCS15_SHA512,
+		CKP_COMP_SIG_MLDSA65_ECDSA_P256_SHA512, CKP_COMP_SIG_MLDSA65_ECDSA_P384_SHA512,
+		CKP_COMP_SIG_MLDSA65_ECDSA_BRAINPOOLP256R1_SHA512, CKP_COMP_SIG_MLDSA65_ED25519_SHA512,
+		CKP_COMP_SIG_MLDSA87_ECDSA_P384_SHA512, CKP_COMP_SIG_MLDSA87_ECDSA_BRAINPOOLP384R1_SHA512,
+		CKP_COMP_SIG_MLDSA87_ED448_SHAKE256, CKP_COMP_SIG_MLDSA87_RSA3072_PSS_SHA512,
+		CKP_COMP_SIG_MLDSA87_RSA4096_PSS_SHA512, CKP_COMP_SIG_MLDSA87_ECDSA_P521_SHA512});
+	CPPUNIT_TEST(testCompositeTokenKeys);
+	CPPUNIT_TEST(testCompositeExternalHash);
+	CPPUNIT_TEST(testCompositeInvalid);
+	CPPUNIT_TEST(testCompositeImportLengths);
+	CPPUNIT_TEST(testCompositeMechanismInfo);
 #endif
 	CPPUNIT_TEST(testSignInitWrongKeyType);
 	CPPUNIT_TEST(testVerifyInitWrongKeyType);
@@ -123,6 +145,14 @@ public:
 	void testSLHDSAMechanismPolicy();
 #endif
 #endif
+#ifdef P11_TEST_COMPOSITE
+	void testCompositeSignVerify(CK_ULONG parameterSet);
+	void testCompositeTokenKeys();
+	void testCompositeExternalHash();
+	void testCompositeInvalid();
+	void testCompositeImportLengths();
+	void testCompositeMechanismInfo();
+#endif
 	void testSignInitWrongKeyType();
 	void testVerifyInitWrongKeyType();
 	void testRsaRawDataTooLong();
@@ -135,6 +165,10 @@ protected:
 #ifdef WITH_SLH_DSA
 	void verifySLHDSAContexts(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE publicKey, CK_BYTE_PTR data, CK_ULONG dataLen, CK_BYTE_PTR signature, CK_ULONG signatureLen, CK_SIGN_ADDITIONAL_CONTEXT* context, bool multipart);
 	void signVerifyMismatchedSLHDSAParams(CK_BYTE_PTR digest, size_t digestSize, CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPublicKey, CK_OBJECT_HANDLE hPrivateKey, CK_MECHANISM_PTR signMechanism, CK_MECHANISM_PTR verifyMechanism, CK_RV expectedRV);
+#endif
+#ifdef P11_TEST_COMPOSITE
+	CK_RV generateComposite(CK_ULONG parameterSet, CK_SESSION_HANDLE hSession, CK_BBOOL bTokenPuk, CK_BBOOL bPrivatePuk, CK_BBOOL bTokenPrk, CK_BBOOL bPrivatePrk, CK_OBJECT_HANDLE &hPuk, CK_OBJECT_HANDLE &hPrk);
+	CK_SESSION_HANDLE openCompositeSession();
 #endif
 	CK_RV generateRSA(CK_SESSION_HANDLE hSession, CK_BBOOL bTokenPuk, CK_BBOOL bPrivatePuk, CK_BBOOL bTokenPrk, CK_BBOOL bPrivatePrk, CK_OBJECT_HANDLE &hPuk, CK_OBJECT_HANDLE &hPrk);
 #ifdef WITH_ECC
