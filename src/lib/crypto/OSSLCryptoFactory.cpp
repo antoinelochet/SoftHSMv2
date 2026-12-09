@@ -73,6 +73,7 @@
 #ifdef WITH_ML_KEM
 #include "OSSLMLKEM.h"
 #endif
+#include "OSSLComposite.h"
 
 #include <algorithm>
 #include <string.h>
@@ -380,6 +381,10 @@ AsymmetricAlgorithm* OSSLCryptoFactory::getAsymmetricAlgorithm(AsymAlgo::Type al
 #ifdef WITH_ML_KEM
 		case AsymAlgo::MLKEM:
 			return new OSSLMLKEM();
+#endif
+#ifdef WITH_COMPOSITE
+		case AsymAlgo::COMPOSITE:
+			return new OSSLComposite();
 #endif
 		default:
 			break;

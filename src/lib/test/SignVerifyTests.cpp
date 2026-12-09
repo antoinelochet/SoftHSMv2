@@ -3036,3 +3036,366 @@ void SignVerifyTests::testSLHDSAMechanismPolicy()
 }
 #endif // !P11_SHARED_LIBRARY
 #endif
+
+#ifdef P11_TEST_COMPOSITE
+/** Generate a composite signature pair with the requested parameter set and object visibility. */
+CK_RV SignVerifyTests::generateComposite(CK_ULONG parameterSet, CK_SESSION_HANDLE hSession, CK_BBOOL bTokenPuk, CK_BBOOL bPrivatePuk, CK_BBOOL bTokenPrk, CK_BBOOL bPrivatePrk, CK_OBJECT_HANDLE &hPuk, CK_OBJECT_HANDLE &hPrk)
+{
+	CK_MECHANISM mechanism = { CKM_COMP_SIG_KEY_PAIR_GEN, NULL_PTR, 0 };
+	CK_KEY_TYPE keyType = CKK_COMP_SIG;
+	CK_BYTE label[] = { 0x12, 0x34 }; // dummy
+	CK_BYTE id[] = { 123 } ; // dummy
+	CK_BBOOL bFalse = CK_FALSE;
+	CK_BBOOL bTrue = CK_TRUE;
+
+	CK_ATTRIBUTE pukAttribs[] = {
+		{ CKA_PARAMETER_SET, &parameterSet, sizeof(parameterSet) },
+		{ CKA_LABEL, &label[0], sizeof(label) },
+		{ CKA_ID, &id[0], sizeof(id) },
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+		{ CKA_VERIFY, &bTrue, sizeof(bTrue) },
+		{ CKA_TOKEN, &bTokenPuk, sizeof(bTokenPuk) },
+		{ CKA_PRIVATE, &bPrivatePuk, sizeof(bPrivatePuk) }
+	};
+	CK_ATTRIBUTE prkAttribs[] = {
+		{ CKA_LABEL, &label[0], sizeof(label) },
+		{ CKA_ID, &id[0], sizeof(id) },
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+		{ CKA_SIGN, &bTrue, sizeof(bTrue) },
+		{ CKA_SENSITIVE, &bTrue, sizeof(bTrue) },
+		{ CKA_TOKEN, &bTokenPrk, sizeof(bTokenPrk) },
+		{ CKA_PRIVATE, &bPrivatePrk, sizeof(bPrivatePrk) },
+		{ CKA_EXTRACTABLE, &bFalse, sizeof(bFalse) }
+	};
+
+	hPuk = CK_INVALID_HANDLE;
+	hPrk = CK_INVALID_HANDLE;
+	return CRYPTOKI_F_PTR( C_GenerateKeyPair(hSession, &mechanism,
+							 pukAttribs, sizeof(pukAttribs)/sizeof(CK_ATTRIBUTE),
+							 prkAttribs, sizeof(prkAttribs)/sizeof(CK_ATTRIBUTE),
+							 &hPuk, &hPrk) );
+}
+
+/** Start the library and return a logged in read-write session. */
+CK_SESSION_HANDLE SignVerifyTests::openCompositeSession()
+{
+	CK_SESSION_HANDLE hSession;
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &hSession) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_Login(hSession,CKU_USER,m_userPin1,m_userPin1Length) ));
+	return hSession;
+}
+
+/** Sign and verify one-shot and multipart, with and without a context, and query the signature size. */
+void SignVerifyTests::testCompositeSignVerify(CK_ULONG parameterSet)
+{
+	CK_SESSION_HANDLE hSession = openCompositeSession();
+	CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE;
+	CK_OBJECT_HANDLE hPrk = CK_INVALID_HANDLE;
+
+	CK_BYTE context[] = "composite-context";
+	CK_SIGN_ADDITIONAL_CONTEXT params[] = {
+		{ CKH_HEDGE_PREFERRED, NULL, 0 },
+		{ CKH_HEDGE_PREFERRED, context, (CK_ULONG)(sizeof(context) - 1) },
+		{ CKH_DETERMINISTIC_REQUIRED, context, (CK_ULONG)(sizeof(context) - 1) },
+	};
+
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), generateComposite(parameterSet, hSession, IN_SESSION, IS_PUBLIC, IN_SESSION, IS_PRIVATE, hPuk, hPrk));
+
+	signVerifySingle(CKM_COMP_SIG, hSession, hPuk, hPrk);
+	signVerifyMulti(CKM_COMP_SIG, hSession, hPuk, hPrk);
+	for (size_t i = 0; i < sizeof(params)/sizeof(params[0]); i++)
+	{
+		signVerifySingle(CKM_COMP_SIG, hSession, hPuk, hPrk, &params[i], sizeof(params[i]));
+		signVerifyMulti(CKM_COMP_SIG, hSession, hPuk, hPrk, &params[i], sizeof(params[i]));
+	}
+
+	// The size query returns the maximum, the signature itself may be shorter (DER encoded ECDSA)
+	CK_MECHANISM mechanism = { CKM_COMP_SIG, NULL_PTR, 0 };
+	CK_BYTE data[] = { 1, 2, 3 };
+	CK_BYTE signature[64 * 1024];
+	CK_ULONG maxLen = 0;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_SignInit(hSession, &mechanism, hPrk) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_Sign(hSession, data, sizeof(data), NULL_PTR, &maxLen) ));
+	CPPUNIT_ASSERT(maxLen > 0);
+	CK_ULONG len = maxLen - 1;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_BUFFER_TOO_SMALL), CRYPTOKI_F_PTR( C_Sign(hSession, data, sizeof(data), signature, &len) ));
+	len = sizeof(signature);
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_Sign(hSession, data, sizeof(data), signature, &len) ));
+	CPPUNIT_ASSERT(len <= maxLen);
+
+	// A modified signature must be rejected
+	signature[len - 1] ^= 0x01;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_VerifyInit(hSession, &mechanism, hPuk) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_SIGNATURE_INVALID), CRYPTOKI_F_PTR( C_Verify(hSession, data, sizeof(data), signature, len) ));
+	signature[len - 1] ^= 0x01;
+
+	// A signature that is too long must be rejected
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_VerifyInit(hSession, &mechanism, hPuk) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_SIGNATURE_LEN_RANGE), CRYPTOKI_F_PTR( C_Verify(hSession, data, sizeof(data), signature, maxLen + 1) ));
+
+	// A signature that is too short must be rejected
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_VerifyInit(hSession, &mechanism, hPuk) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_SIGNATURE_LEN_RANGE), CRYPTOKI_F_PTR( C_Verify(hSession, data, sizeof(data), signature, 1) ));
+
+	// The context is part of what is signed
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_SignInit(hSession, &mechanism, hPrk) ));
+	len = sizeof(signature);
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_Sign(hSession, data, sizeof(data), signature, &len) ));
+	CK_MECHANISM withContext = { CKM_COMP_SIG, &params[1], sizeof(params[1]) };
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_VerifyInit(hSession, &withContext, hPuk) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_SIGNATURE_INVALID), CRYPTOKI_F_PTR( C_Verify(hSession, data, sizeof(data), signature, len) ));
+
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CloseSession(hSession) ));
+}
+
+/** Composite keys can be private and persistent. */
+void SignVerifyTests::testCompositeTokenKeys()
+{
+	CK_SESSION_HANDLE hSession = openCompositeSession();
+	CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE;
+	CK_OBJECT_HANDLE hPrk = CK_INVALID_HANDLE;
+
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), generateComposite(CKP_COMP_SIG_MLDSA65_ECDSA_P256_SHA512, hSession, ON_TOKEN, IS_PRIVATE, ON_TOKEN, IS_PRIVATE, hPuk, hPrk));
+	signVerifySingle(CKM_COMP_SIG, hSession, hPuk, hPrk);
+	signVerifyMulti(CKM_COMP_SIG, hSession, hPuk, hPrk);
+
+	// The private key value is sensitive
+	CK_BYTE value[16];
+	CK_ATTRIBUTE valueAttrib = { CKA_VALUE, value, sizeof(value) };
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_ATTRIBUTE_SENSITIVE), CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hPrk, &valueAttrib, 1) ));
+
+	// The public key reports its parameter set and key type
+	CK_ULONG parameterSet = 0;
+	CK_KEY_TYPE keyType = 0;
+	CK_ATTRIBUTE attribs[] = {
+		{ CKA_PARAMETER_SET, &parameterSet, sizeof(parameterSet) },
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+	};
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hPuk, attribs, 2) ));
+	CPPUNIT_ASSERT_EQUAL((CK_ULONG)CKP_COMP_SIG_MLDSA65_ECDSA_P256_SHA512, parameterSet);
+	CPPUNIT_ASSERT_EQUAL((CK_KEY_TYPE)CKK_COMP_SIG, keyType);
+
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_DestroyObject(hSession, hPuk) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_DestroyObject(hSession, hPrk) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CloseSession(hSession) ));
+}
+
+/** CKM_COMP_SIG_EXTERNAL_HASH signs PH(M); the result verifies as a CKM_COMP_SIG signature of M. */
+void SignVerifyTests::testCompositeExternalHash()
+{
+	CK_SESSION_HANDLE hSession = openCompositeSession();
+	CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE;
+	CK_OBJECT_HANDLE hPrk = CK_INVALID_HANDLE;
+
+	// SHA-256 is the pre-hash of this parameter set
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), generateComposite(CKP_COMP_SIG_MLDSA44_ECDSA_P256_SHA256, hSession, IN_SESSION, IS_PUBLIC, IN_SESSION, IS_PUBLIC, hPuk, hPrk));
+
+	CK_BYTE message[] = "message to be pre-hashed by the application";
+	CK_BYTE hash[32];
+	CK_ULONG hashLen = sizeof(hash);
+	CK_MECHANISM sha256 = { CKM_SHA256, NULL_PTR, 0 };
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_DigestInit(hSession, &sha256) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_Digest(hSession, message, sizeof(message) - 1, hash, &hashLen) ));
+	CPPUNIT_ASSERT_EQUAL((CK_ULONG)32, hashLen);
+
+	CK_BYTE signature[64 * 1024];
+	CK_ULONG len = sizeof(signature);
+	CK_MECHANISM external = { CKM_COMP_SIG_EXTERNAL_HASH, NULL_PTR, 0 };
+	CK_MECHANISM plain = { CKM_COMP_SIG, NULL_PTR, 0 };
+
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_SignInit(hSession, &external, hPrk) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_Sign(hSession, hash, hashLen, signature, &len) ));
+
+	// Same signature verifies against the message and against the hash
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_VerifyInit(hSession, &plain, hPuk) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_Verify(hSession, message, sizeof(message) - 1, signature, len) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_VerifyInit(hSession, &external, hPuk) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_Verify(hSession, hash, hashLen, signature, len) ));
+
+	// A different hash is rejected
+	hash[0] ^= 0x01;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_VerifyInit(hSession, &external, hPuk) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_SIGNATURE_INVALID), CRYPTOKI_F_PTR( C_Verify(hSession, hash, hashLen, signature, len) ));
+	hash[0] ^= 0x01;
+
+	// The input must have the length of the hash
+	len = sizeof(signature);
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_SignInit(hSession, &external, hPrk) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_DATA_LEN_RANGE), CRYPTOKI_F_PTR( C_Sign(hSession, message, sizeof(message) - 1, signature, &len) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_SignInit(hSession, &external, hPrk) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_DATA_LEN_RANGE), CRYPTOKI_F_PTR( C_Sign(hSession, hash, hashLen - 1, signature, &len) ));
+	len = sizeof(signature);
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_SignInit(hSession, &external, hPrk) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_Sign(hSession, hash, hashLen, signature, &len) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_VerifyInit(hSession, &external, hPuk) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_DATA_LEN_RANGE), CRYPTOKI_F_PTR( C_Verify(hSession, message, sizeof(message) - 1, signature, len) ));
+
+	// There is no multipart variant of the external hash mechanism
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_SignInit(hSession, &external, hPrk) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OPERATION_NOT_INITIALIZED), CRYPTOKI_F_PTR( C_SignUpdate(hSession, hash, hashLen) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_VerifyInit(hSession, &external, hPuk) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OPERATION_NOT_INITIALIZED), CRYPTOKI_F_PTR( C_VerifyUpdate(hSession, hash, hashLen) ));
+
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CloseSession(hSession) ));
+}
+
+/** Bad templates, parameters and key types are rejected. */
+void SignVerifyTests::testCompositeInvalid()
+{
+	CK_SESSION_HANDLE hSession = openCompositeSession();
+	CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE;
+	CK_OBJECT_HANDLE hPrk = CK_INVALID_HANDLE;
+	CK_MECHANISM genMechanism = { CKM_COMP_SIG_KEY_PAIR_GEN, NULL_PTR, 0 };
+	CK_KEY_TYPE keyType = CKK_COMP_SIG;
+	CK_BBOOL bTrue = CK_TRUE;
+	CK_BBOOL bFalse = CK_FALSE;
+
+	// No parameter set
+	CK_ATTRIBUTE noParams[] = {
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+		{ CKA_VERIFY, &bTrue, sizeof(bTrue) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_PRIVATE, &bFalse, sizeof(bFalse) },
+	};
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_TEMPLATE_INCOMPLETE), CRYPTOKI_F_PTR( C_GenerateKeyPair(hSession, &genMechanism, noParams, 4, NULL_PTR, 0, &hPuk, &hPrk) ));
+
+	// Unknown parameter set
+	CK_ULONG unknownSet = 0x7fff;
+	CK_ATTRIBUTE unknownParams[] = {
+		{ CKA_PARAMETER_SET, &unknownSet, sizeof(unknownSet) },
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+		{ CKA_VERIFY, &bTrue, sizeof(bTrue) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_PRIVATE, &bFalse, sizeof(bFalse) },
+	};
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_PARAMETER_SET_NOT_SUPPORTED), CRYPTOKI_F_PTR( C_GenerateKeyPair(hSession, &genMechanism, unknownParams, 5, NULL_PTR, 0, &hPuk, &hPrk) ));
+
+	// Key type of the template must match the mechanism
+	CK_KEY_TYPE wrongType = CKK_ML_DSA;
+	CK_ULONG sigSet = CKP_COMP_SIG_MLDSA44_ED25519_SHA512;
+	CK_ATTRIBUTE wrongKeyType[] = {
+		{ CKA_PARAMETER_SET, &sigSet, sizeof(sigSet) },
+		{ CKA_KEY_TYPE, &wrongType, sizeof(wrongType) },
+		{ CKA_VERIFY, &bTrue, sizeof(bTrue) },
+	};
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_TEMPLATE_INCONSISTENT), CRYPTOKI_F_PTR( C_GenerateKeyPair(hSession, &genMechanism, wrongKeyType, 3, NULL_PTR, 0, &hPuk, &hPrk) ));
+
+	// Key type and mechanism must match when signing and verifying
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), generateComposite(CKP_COMP_SIG_MLDSA44_ED25519_SHA512, hSession, IN_SESSION, IS_PUBLIC, IN_SESSION, IS_PUBLIC, hPuk, hPrk));
+	CK_MECHANISM mldsa = { CKM_ML_DSA, NULL_PTR, 0 };
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_KEY_TYPE_INCONSISTENT), CRYPTOKI_F_PTR( C_SignInit(hSession, &mldsa, hPrk) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_KEY_TYPE_INCONSISTENT), CRYPTOKI_F_PTR( C_VerifyInit(hSession, &mldsa, hPuk) ));
+	CK_OBJECT_HANDLE hMLPuk = CK_INVALID_HANDLE, hMLPrk = CK_INVALID_HANDLE;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), generateMLDSA(CKP_ML_DSA_44, hSession, IN_SESSION, IS_PUBLIC, IN_SESSION, IS_PUBLIC, hMLPuk, hMLPrk));
+	CK_MECHANISM composite = { CKM_COMP_SIG, NULL_PTR, 0 };
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_KEY_TYPE_INCONSISTENT), CRYPTOKI_F_PTR( C_SignInit(hSession, &composite, hMLPrk) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_KEY_TYPE_INCONSISTENT), CRYPTOKI_F_PTR( C_VerifyInit(hSession, &composite, hMLPuk) ));
+
+	// Mechanism parameters: the context is at most 255 bytes
+	CK_BYTE longContext[256] = { 0 };
+	CK_SIGN_ADDITIONAL_CONTEXT tooLong = { CKH_HEDGE_PREFERRED, longContext, 256 };
+	CK_SIGN_ADDITIONAL_CONTEXT maximum = { CKH_HEDGE_PREFERRED, longContext, 255 };
+	CK_SIGN_ADDITIONAL_CONTEXT noPointer = { CKH_HEDGE_PREFERRED, NULL, 1 };
+	CK_MECHANISM mechanism = { CKM_COMP_SIG, &tooLong, sizeof(tooLong) };
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_ARGUMENTS_BAD), CRYPTOKI_F_PTR( C_SignInit(hSession, &mechanism, hPrk) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_ARGUMENTS_BAD), CRYPTOKI_F_PTR( C_VerifyInit(hSession, &mechanism, hPuk) ));
+	mechanism.pParameter = &noPointer;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_ARGUMENTS_BAD), CRYPTOKI_F_PTR( C_SignInit(hSession, &mechanism, hPrk) ));
+	mechanism.pParameter = &maximum;
+	mechanism.ulParameterLen = sizeof(maximum) - 1;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_ARGUMENTS_BAD), CRYPTOKI_F_PTR( C_SignInit(hSession, &mechanism, hPrk) ));
+	mechanism.ulParameterLen = sizeof(maximum);
+	signVerifySingle(CKM_COMP_SIG, hSession, hPuk, hPrk, &maximum, sizeof(maximum));
+
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CloseSession(hSession) ));
+}
+
+/** Imported composite keys are checked for parameter set and value length. */
+void SignVerifyTests::testCompositeImportLengths()
+{
+	CK_SESSION_HANDLE hSession = openCompositeSession();
+	CK_OBJECT_CLASS publicClass = CKO_PUBLIC_KEY;
+	CK_OBJECT_CLASS privateClass = CKO_PRIVATE_KEY;
+	CK_KEY_TYPE keyType = CKK_COMP_SIG;
+	CK_ULONG parameterSet = CKP_COMP_SIG_MLDSA44_ED25519_SHA512;
+	CK_ULONG unknownSet = 0x7fff;
+	CK_BBOOL bTrue = CK_TRUE;
+	CK_BBOOL bFalse = CK_FALSE;
+	CK_BYTE value[64] = { 0 };
+	CK_OBJECT_HANDLE hKey = CK_INVALID_HANDLE;
+
+	// ML-DSA-44 public key (1312) plus an Ed25519 public key (32)
+	CK_BYTE publicValue[1312 + 32] = { 0 };
+	CK_ATTRIBUTE publicKey[] = {
+		{ CKA_CLASS, &publicClass, sizeof(publicClass) },
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+		{ CKA_PARAMETER_SET, &parameterSet, sizeof(parameterSet) },
+		{ CKA_VALUE, publicValue, sizeof(publicValue) },
+		{ CKA_VERIFY, &bTrue, sizeof(bTrue) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_PRIVATE, &bFalse, sizeof(bFalse) },
+	};
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CreateObject(hSession, publicKey, 7, &hKey) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_DestroyObject(hSession, hKey) ));
+
+	publicKey[3].ulValueLen = sizeof(publicValue) - 1;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_ATTRIBUTE_VALUE_INVALID), CRYPTOKI_F_PTR( C_CreateObject(hSession, publicKey, 7, &hKey) ));
+	publicKey[3].ulValueLen = sizeof(publicValue) + 1;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_ATTRIBUTE_VALUE_INVALID), CRYPTOKI_F_PTR( C_CreateObject(hSession, publicKey, 7, &hKey) ));
+	publicKey[3].ulValueLen = sizeof(publicValue);
+	publicKey[2].pValue = &unknownSet;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_ATTRIBUTE_VALUE_INVALID), CRYPTOKI_F_PTR( C_CreateObject(hSession, publicKey, 7, &hKey) ));
+
+	// The private key is the ML-DSA seed followed by the traditional private key
+	CK_ATTRIBUTE privateKey[] = {
+		{ CKA_CLASS, &privateClass, sizeof(privateClass) },
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+		{ CKA_PARAMETER_SET, &parameterSet, sizeof(parameterSet) },
+		{ CKA_VALUE, value, 32 },
+		{ CKA_SIGN, &bTrue, sizeof(bTrue) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_PRIVATE, &bFalse, sizeof(bFalse) },
+	};
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_ATTRIBUTE_VALUE_INVALID), CRYPTOKI_F_PTR( C_CreateObject(hSession, privateKey, 7, &hKey) ));
+	privateKey[3].ulValueLen = 64;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CreateObject(hSession, privateKey, 7, &hKey) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_DestroyObject(hSession, hKey) ));
+
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CloseSession(hSession) ));
+}
+
+/** The composite mechanisms are listed and report their usage. */
+void SignVerifyTests::testCompositeMechanismInfo()
+{
+	CK_SESSION_HANDLE hSession = openCompositeSession();
+	struct { CK_MECHANISM_TYPE type; CK_FLAGS flags; } expected[] = {
+		{ CKM_COMP_SIG_KEY_PAIR_GEN, CKF_GENERATE_KEY_PAIR },
+		{ CKM_COMP_SIG, CKF_SIGN | CKF_VERIFY },
+		{ CKM_COMP_SIG_EXTERNAL_HASH, CKF_SIGN | CKF_VERIFY },
+		{ CKM_COMP_KEM_KEY_PAIR_GEN, CKF_GENERATE_KEY_PAIR },
+		{ CKM_COMP_KEM, CKF_ENCAPSULATE | CKF_DECAPSULATE },
+	};
+
+	CK_ULONG count = 0;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_GetMechanismList(m_initializedTokenSlotID, NULL_PTR, &count) ));
+	std::vector<CK_MECHANISM_TYPE> list(count);
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_GetMechanismList(m_initializedTokenSlotID, &list[0], &count) ));
+
+	for (size_t i = 0; i < sizeof(expected)/sizeof(expected[0]); i++)
+	{
+		bool found = false;
+		for (CK_ULONG j = 0; j < count; j++)
+			found = found || list[j] == expected[i].type;
+		CPPUNIT_ASSERT(found);
+
+		CK_MECHANISM_INFO info;
+		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_GetMechanismInfo(m_initializedTokenSlotID, expected[i].type, &info) ));
+		CPPUNIT_ASSERT_EQUAL(expected[i].flags, info.flags & expected[i].flags);
+		CPPUNIT_ASSERT(info.ulMinKeySize > 0 && info.ulMinKeySize <= info.ulMaxKeySize);
+	}
+
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CloseSession(hSession) ));
+}
+#endif

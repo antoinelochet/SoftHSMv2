@@ -812,6 +812,9 @@ extern "C" {
 #define CKK_ML_KEM                              (0x49UL)
 #define CKK_ML_DSA                              (0x4AUL)
 #define CKK_SLH_DSA                             (0x4BUL)
+/* PKCS#11 3.3 (draft) composite key types */
+#define CKK_COMP_KEM                            (0x4CUL)
+#define CKK_COMP_SIG                            (0x4DUL)
 #define CKK_VENDOR_DEFINED                      ((unsigned long) (1UL << 31))
 
 /* CK_MECHANISM_TYPE */
@@ -1293,6 +1296,12 @@ extern "C" {
 #define CKM_ECDH_X_AES_KEY_WRAP                 (0x4038UL)
 #define CKM_ECDH_COF_AES_KEY_WRAP               (0x4039UL)
 #define CKM_PUB_KEY_FROM_PRIV_KEY               (0x403AUL)
+/* PKCS#11 3.3 (draft) composite mechanisms */
+#define CKM_COMP_SIG_KEY_PAIR_GEN               (0x403DUL)
+#define CKM_COMP_SIG                            (0x403EUL)
+#define CKM_COMP_SIG_EXTERNAL_HASH              (0x403FUL)
+#define CKM_COMP_KEM_KEY_PAIR_GEN               (0x4040UL)
+#define CKM_COMP_KEM                            (0x4041UL)
 #define CKM_VENDOR_DEFINED                      ((unsigned long) (1UL << 31))
 
 /* CK_NOTIFICATION */
@@ -1358,6 +1367,40 @@ extern "C" {
 #define CKP_SLH_DSA_SHAKE_256S                  (0xaUL)
 #define CKP_SLH_DSA_SHA2_256F                   (0xbUL)
 #define CKP_SLH_DSA_SHAKE_256F                  (0xcUL)
+
+/* CK_COMP_SIG_PARAMETER_SET_TYPE (PKCS#11 3.3 draft) */
+#define CKP_COMP_SIG_MLDSA44_RSA2048_PSS_SHA256           (0x01UL)
+#define CKP_COMP_SIG_MLDSA44_RSA2048_PKCS15_SHA256        (0x02UL)
+#define CKP_COMP_SIG_MLDSA44_ED25519_SHA512               (0x03UL)
+#define CKP_COMP_SIG_MLDSA44_ECDSA_P256_SHA256            (0x04UL)
+#define CKP_COMP_SIG_MLDSA65_RSA3072_PSS_SHA512           (0x05UL)
+#define CKP_COMP_SIG_MLDSA65_RSA3072_PKCS15_SHA512        (0x06UL)
+#define CKP_COMP_SIG_MLDSA65_RSA4096_PSS_SHA512           (0x07UL)
+#define CKP_COMP_SIG_MLDSA65_RSA4096_PKCS15_SHA512        (0x08UL)
+#define CKP_COMP_SIG_MLDSA65_ECDSA_P256_SHA512            (0x09UL)
+#define CKP_COMP_SIG_MLDSA65_ECDSA_P384_SHA512            (0x0AUL)
+#define CKP_COMP_SIG_MLDSA65_ECDSA_BRAINPOOLP256R1_SHA512 (0x0BUL)
+#define CKP_COMP_SIG_MLDSA65_ED25519_SHA512               (0x0CUL)
+#define CKP_COMP_SIG_MLDSA87_ECDSA_P384_SHA512            (0x0DUL)
+#define CKP_COMP_SIG_MLDSA87_ECDSA_BRAINPOOLP384R1_SHA512 (0x0EUL)
+#define CKP_COMP_SIG_MLDSA87_ED448_SHAKE256               (0x0FUL)
+#define CKP_COMP_SIG_MLDSA87_RSA3072_PSS_SHA512           (0x10UL)
+#define CKP_COMP_SIG_MLDSA87_RSA4096_PSS_SHA512           (0x11UL)
+#define CKP_COMP_SIG_MLDSA87_ECDSA_P521_SHA512            (0x12UL)
+
+/* CK_COMP_KEM_PARAMETER_SET_TYPE (PKCS#11 3.3 draft) */
+#define CKP_COMP_KEM_MLKEM768_RSA2048                     (0x01UL)
+#define CKP_COMP_KEM_MLKEM768_RSA3072                     (0x02UL)
+#define CKP_COMP_KEM_MLKEM768_RSA4096                     (0x03UL)
+#define CKP_COMP_KEM_MLKEM768_X25519                      (0x04UL)
+#define CKP_COMP_KEM_MLKEM768_ECDH_P256                   (0x05UL)
+#define CKP_COMP_KEM_MLKEM768_ECDH_P384                   (0x06UL)
+#define CKP_COMP_KEM_MLKEM768_ECDH_BRAINPOOLP256R1        (0x07UL)
+#define CKP_COMP_KEM_MLKEM1024_RSA3072                    (0x08UL)
+#define CKP_COMP_KEM_MLKEM1024_ECDH_P384                  (0x09UL)
+#define CKP_COMP_KEM_MLKEM1024_ECDH_BRAINPOOLP384R1       (0x0AUL)
+#define CKP_COMP_KEM_MLKEM1024_X448                       (0x0BUL)
+#define CKP_COMP_KEM_MLKEM1024_ECDH_P521                  (0x0CUL)
 
 /* CK_PKCS5_PBKDF2_SALT_SOURCE_TYPE */
 #define CKZ_SALT_SPECIFIED                      (0x1UL)

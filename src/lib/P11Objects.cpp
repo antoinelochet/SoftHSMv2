@@ -2178,3 +2178,105 @@ bool P11SLHDSAPrivateKeyObj::init(OSObject *inobject)
 	initialized = true;
 	return true;
 }
+
+// Constructor
+P11CompositePublicKeyObj::P11CompositePublicKeyObj(CK_KEY_TYPE keyType)
+{
+	initialized = false;
+	compositeKeyType = keyType;
+}
+
+// Add attributes
+bool P11CompositePublicKeyObj::init(OSObject *inobject)
+{
+	if (initialized) return true;
+	if (inobject == NULL) return false;
+
+	if (!inobject->attributeExists(CKA_KEY_TYPE) || inobject->getUnsignedLongValue(CKA_KEY_TYPE, CKK_VENDOR_DEFINED) != compositeKeyType) {
+		OSAttribute setKeyType((unsigned long)compositeKeyType);
+		inobject->setAttribute(CKA_KEY_TYPE, setKeyType);
+	}
+
+	// Create parent
+	if (!P11PublicKeyObj::init(inobject)) return false;
+
+	// Create attributes
+	P11Attribute* attrEncapsulate = compositeKeyType == CKK_COMP_KEM ? new P11AttrEncapsulate(osobject) : NULL;
+	P11Attribute* attrParameterSet = new P11AttrParameterSet(osobject,P11Attribute::ck1|P11Attribute::ck3);
+	P11Attribute* attrValue = new P11AttrValue(osobject,P11Attribute::ck1|P11Attribute::ck4);
+
+	// Initialize the attributes
+	if
+	(
+		(attrEncapsulate != NULL && !attrEncapsulate->init()) ||
+		!attrParameterSet->init() ||
+		!attrValue->init()
+	)
+	{
+		ERROR_MSG("Could not initialize the attribute");
+		delete attrEncapsulate;
+		delete attrParameterSet;
+		delete attrValue;
+		return false;
+	}
+
+	// Add them to the map
+	if (attrEncapsulate != NULL)
+		attributes[attrEncapsulate->getType()] = attrEncapsulate;
+	attributes[attrParameterSet->getType()] = attrParameterSet;
+	attributes[attrValue->getType()] = attrValue;
+
+	initialized = true;
+	return true;
+}
+
+// Constructor
+P11CompositePrivateKeyObj::P11CompositePrivateKeyObj(CK_KEY_TYPE keyType)
+{
+	initialized = false;
+	compositeKeyType = keyType;
+}
+
+// Add attributes
+bool P11CompositePrivateKeyObj::init(OSObject *inobject)
+{
+	if (initialized) return true;
+	if (inobject == NULL) return false;
+
+	if (!inobject->attributeExists(CKA_KEY_TYPE) || inobject->getUnsignedLongValue(CKA_KEY_TYPE, CKK_VENDOR_DEFINED) != compositeKeyType) {
+		OSAttribute setKeyType((unsigned long)compositeKeyType);
+		inobject->setAttribute(CKA_KEY_TYPE, setKeyType);
+	}
+
+	// Create parent
+	if (!P11PrivateKeyObj::init(inobject)) return false;
+
+	// Create attributes
+	P11Attribute* attrDecapsulate = compositeKeyType == CKK_COMP_KEM ? new P11AttrDecapsulate(osobject) : NULL;
+	P11Attribute* attrParameterSet = new P11AttrParameterSet(osobject,P11Attribute::ck4|P11Attribute::ck6);
+	P11Attribute* attrValue = new P11AttrValue(osobject,P11Attribute::ck1|P11Attribute::ck4|P11Attribute::ck6|P11Attribute::ck7);
+
+	// Initialize the attributes
+	if
+	(
+		(attrDecapsulate != NULL && !attrDecapsulate->init()) ||
+		!attrParameterSet->init() ||
+		!attrValue->init()
+	)
+	{
+		ERROR_MSG("Could not initialize the attribute");
+		delete attrDecapsulate;
+		delete attrParameterSet;
+		delete attrValue;
+		return false;
+	}
+
+	// Add them to the map
+	if (attrDecapsulate != NULL)
+		attributes[attrDecapsulate->getType()] = attrDecapsulate;
+	attributes[attrParameterSet->getType()] = attrParameterSet;
+	attributes[attrValue->getType()] = attrValue;
+
+	initialized = true;
+	return true;
+}

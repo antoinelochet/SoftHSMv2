@@ -503,5 +503,34 @@ protected:
 	bool initialized;
 };
 
+// Composite signature (CKK_COMP_SIG) and composite KEM (CKK_COMP_KEM) keys
+class P11CompositePublicKeyObj : public P11PublicKeyObj
+{
+public:
+	// Constructor; keyType is CKK_COMP_SIG or CKK_COMP_KEM
+	P11CompositePublicKeyObj(CK_KEY_TYPE keyType);
+
+	// Add attributes
+	virtual bool init(OSObject *inobject);
+
+protected:
+	bool initialized;
+	CK_KEY_TYPE compositeKeyType;
+};
+
+class P11CompositePrivateKeyObj : public P11PrivateKeyObj
+{
+public:
+	// Constructor; keyType is CKK_COMP_SIG or CKK_COMP_KEM
+	P11CompositePrivateKeyObj(CK_KEY_TYPE keyType);
+
+	// Add attributes
+	virtual bool init(OSObject *inobject);
+
+protected:
+	bool initialized;
+	CK_KEY_TYPE compositeKeyType;
+};
+
 #endif // !_SOFTHSM_V2_P11OBJECTS_H
 

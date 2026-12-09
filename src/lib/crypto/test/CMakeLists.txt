@@ -22,6 +22,7 @@ set(SOURCES cryptotest.cpp
             GOSTTests.cpp
             HashTests.cpp
             MacTests.cpp
+            CompositeTests.cpp
             MLDSATests.cpp
             MLKEMTests.cpp
             SLHDSATests.cpp

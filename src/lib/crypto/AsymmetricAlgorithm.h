@@ -60,7 +60,8 @@ struct AsymAlgo
 		EDDSA,
 		MLDSA,
 		SLHDSA,
-		MLKEM
+		MLKEM,
+		COMPOSITE
 	};
 };
 
@@ -118,7 +119,10 @@ struct AsymMech
 		EDDSA,
 		MLDSA,
 		SLHDSA,
-		MLKEM
+		MLKEM,
+		COMP_SIG,
+		COMP_SIG_EXTERNAL_HASH,
+		COMP_KEM
 	};
 };
 

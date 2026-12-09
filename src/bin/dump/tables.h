@@ -508,6 +508,11 @@ void fill_CKM_table(std::map<unsigned long, std::string> &t)
 	t[CKM_ML_DSA] = "CKM_ML_DSA";
 	t[CKM_ML_KEM_KEY_PAIR_GEN] = "CKM_ML_KEM_KEY_PAIR_GEN";
 	t[CKM_ML_KEM] = "CKM_ML_KEM";
+	t[CKM_COMP_SIG_KEY_PAIR_GEN] = "CKM_COMP_SIG_KEY_PAIR_GEN";
+	t[CKM_COMP_SIG] = "CKM_COMP_SIG";
+	t[CKM_COMP_SIG_EXTERNAL_HASH] = "CKM_COMP_SIG_EXTERNAL_HASH";
+	t[CKM_COMP_KEM_KEY_PAIR_GEN] = "CKM_COMP_KEM_KEY_PAIR_GEN";
+	t[CKM_COMP_KEM] = "CKM_COMP_KEM";
 	t[CKM_SLH_DSA_KEY_PAIR_GEN] = "CKM_SLH_DSA_KEY_PAIR_GEN";
 	t[CKM_SLH_DSA] = "CKM_SLH_DSA";
 }
@@ -578,6 +583,8 @@ void fill_CKK_table(std::map<unsigned long, std::string> &t)
 	t[CKK_EC_EDWARDS] = "CKK_EC_EDWARDS";
 	t[CKK_ML_DSA] = "CKK_ML_DSA";
 	t[CKK_ML_KEM] = "CKK_ML_KEM";
+	t[CKK_COMP_KEM] = "CKK_COMP_KEM";
+	t[CKK_COMP_SIG] = "CKK_COMP_SIG";
 	t[CKK_SLH_DSA] = "CKK_SLH_DSA";
 }
 

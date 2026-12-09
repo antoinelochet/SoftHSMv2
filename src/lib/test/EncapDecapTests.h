@@ -14,6 +14,12 @@
 
 #include "config.h"
 #include "TestsBase.h"
+#include <vector>
+
+// Composite KEMs need ML-DSA, ML-KEM, ECC and EdDSA from OpenSSL
+#if defined(WITH_OPENSSL) && defined(WITH_ML_DSA) && defined(WITH_ML_KEM) && defined(WITH_ECC) && defined(WITH_EDDSA)
+#define P11_TEST_COMPOSITE
+#endif
 #include <cppunit/extensions/HelperMacros.h>
 
 class EncapDecapTests : public TestsBase
@@ -30,6 +36,16 @@ class EncapDecapTests : public TestsBase
 	CPPUNIT_TEST(testMLKEMDecapsulationCiphertextLengthIsZero);
 	CPPUNIT_TEST(testMLKEMImportLengths);
 #endif
+#ifdef P11_TEST_COMPOSITE
+	CPPUNIT_TEST_PARAMETERIZED(testCompositeEncapsulationDecapsulation, {
+		CKP_COMP_KEM_MLKEM768_RSA2048, CKP_COMP_KEM_MLKEM768_RSA3072, CKP_COMP_KEM_MLKEM768_RSA4096,
+		CKP_COMP_KEM_MLKEM768_X25519, CKP_COMP_KEM_MLKEM768_ECDH_P256, CKP_COMP_KEM_MLKEM768_ECDH_P384,
+		CKP_COMP_KEM_MLKEM768_ECDH_BRAINPOOLP256R1, CKP_COMP_KEM_MLKEM1024_RSA3072,
+		CKP_COMP_KEM_MLKEM1024_ECDH_P384, CKP_COMP_KEM_MLKEM1024_ECDH_BRAINPOOLP384R1,
+		CKP_COMP_KEM_MLKEM1024_X448, CKP_COMP_KEM_MLKEM1024_ECDH_P521});
+	CPPUNIT_TEST(testCompositeInvalid);
+	CPPUNIT_TEST(testCompositeImportLengths);
+#endif
 	CPPUNIT_TEST_SUITE_END();
 
 public:
@@ -44,10 +60,19 @@ public:
 	void testMLKEMDecapsulationCiphertextLengthIsZero();
 	void testMLKEMImportLengths();
 #endif
+#ifdef P11_TEST_COMPOSITE
+	void testCompositeEncapsulationDecapsulation(CK_ULONG parameterSet);
+	void testCompositeInvalid();
+	void testCompositeImportLengths();
+#endif
 
 protected:
 #ifdef WITH_ML_KEM
 	CK_RV generateMLKEM(CK_ULONG parameterSet, CK_SESSION_HANDLE hSession, CK_BBOOL bTokenPuk, CK_BBOOL bPrivatePuk, CK_BBOOL bTokenPrk, CK_BBOOL bPrivatePrk, CK_OBJECT_HANDLE &hPuk, CK_OBJECT_HANDLE &hPrk);
+#endif
+#ifdef P11_TEST_COMPOSITE
+	CK_RV generateComposite(CK_ULONG parameterSet, CK_SESSION_HANDLE hSession, CK_BBOOL bTokenPuk, CK_BBOOL bPrivatePuk, CK_BBOOL bTokenPrk, CK_BBOOL bPrivatePrk, CK_OBJECT_HANDLE &hPuk, CK_OBJECT_HANDLE &hPrk);
+	CK_SESSION_HANDLE openCompositeSession();
 #endif
 
 };

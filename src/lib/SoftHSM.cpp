@@ -87,6 +87,10 @@
 #include "MLKEMPrivateKey.h"
 #include "MLKEMUtil.h"
 #endif
+#include "CompositeParameters.h"
+#ifdef WITH_COMPOSITE
+#include "CompositeUtil.h"
+#endif
 #include "cryptoki.h"
 #include "SoftHSM.h"
 #include "osmutex.h"
@@ -183,6 +187,10 @@ static CK_RV newP11Object(CK_OBJECT_CLASS objClass, CK_KEY_TYPE keyType, CK_CERT
 			else if (keyType == CKK_ML_KEM)
 				*p11object = new P11MLKEMPublicKeyObj();
 #endif
+#ifdef WITH_COMPOSITE
+			else if (keyType == CKK_COMP_SIG || keyType == CKK_COMP_KEM)
+				*p11object = new P11CompositePublicKeyObj(keyType);
+#endif
 			else
 				return CKR_ATTRIBUTE_VALUE_INVALID;
 			break;
@@ -211,6 +219,10 @@ static CK_RV newP11Object(CK_OBJECT_CLASS objClass, CK_KEY_TYPE keyType, CK_CERT
 #ifdef WITH_ML_KEM
 			else if (keyType == CKK_ML_KEM)
 				*p11object = new P11MLKEMPrivateKeyObj();
+#endif
+#ifdef WITH_COMPOSITE
+			else if (keyType == CKK_COMP_SIG || keyType == CKK_COMP_KEM)
+				*p11object = new P11CompositePrivateKeyObj(keyType);
 #endif
 			else
 				return CKR_ATTRIBUTE_VALUE_INVALID;
@@ -1007,6 +1019,13 @@ void SoftHSM::prepareSupportedMechanisms(std::map<std::string, CK_MECHANISM_TYPE
 	t["CKM_ML_KEM_KEY_PAIR_GEN"] = CKM_ML_KEM_KEY_PAIR_GEN;
 	t["CKM_ML_KEM"]			= CKM_ML_KEM;
 #endif
+#ifdef WITH_COMPOSITE
+	t["CKM_COMP_SIG_KEY_PAIR_GEN"] = CKM_COMP_SIG_KEY_PAIR_GEN;
+	t["CKM_COMP_SIG"]		= CKM_COMP_SIG;
+	t["CKM_COMP_SIG_EXTERNAL_HASH"] = CKM_COMP_SIG_EXTERNAL_HASH;
+	t["CKM_COMP_KEM_KEY_PAIR_GEN"] = CKM_COMP_KEM_KEY_PAIR_GEN;
+	t["CKM_COMP_KEM"]		= CKM_COMP_KEM;
+#endif
 	t["CKM_CONCATENATE_DATA_AND_BASE"] = CKM_CONCATENATE_DATA_AND_BASE;
 	t["CKM_CONCATENATE_BASE_AND_DATA"] = CKM_CONCATENATE_BASE_AND_DATA;
 	t["CKM_CONCATENATE_BASE_AND_KEY"] = CKM_CONCATENATE_BASE_AND_KEY;
@@ -1126,6 +1145,12 @@ CK_RV SoftHSM::C_GetMechanismInfo(CK_SLOT_ID slotID, CK_MECHANISM_TYPE type, CK_
 #endif
 #ifdef WITH_ML_KEM
     unsigned long mlkemMinSize = 0, mlkemMaxSize = 0;
+#endif
+#ifdef WITH_COMPOSITE
+	unsigned long compSigMinSize = 0, compSigMaxSize = 0;
+	unsigned long compKemMinSize = 0, compKemMaxSize = 0;
+	Composite::sigPublicKeyRange(compSigMinSize, compSigMaxSize);
+	Composite::kemPublicKeyRange(compKemMinSize, compKemMaxSize);
 #endif
 
 	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
@@ -1643,6 +1668,29 @@ CK_RV SoftHSM::C_GetMechanismInfo(CK_SLOT_ID slotID, CK_MECHANISM_TYPE type, CK_
 		case CKM_ML_KEM:
 			pInfo->ulMinKeySize = mlkemMinSize;
 			pInfo->ulMaxKeySize = mlkemMaxSize;
+			pInfo->flags = CKF_ENCAPSULATE | CKF_DECAPSULATE;
+			break;
+#endif
+#ifdef WITH_COMPOSITE
+		case CKM_COMP_SIG_KEY_PAIR_GEN:
+			pInfo->ulMinKeySize = compSigMinSize;
+			pInfo->ulMaxKeySize = compSigMaxSize;
+			pInfo->flags = CKF_GENERATE_KEY_PAIR;
+			break;
+		case CKM_COMP_SIG:
+		case CKM_COMP_SIG_EXTERNAL_HASH:
+			pInfo->ulMinKeySize = compSigMinSize;
+			pInfo->ulMaxKeySize = compSigMaxSize;
+			pInfo->flags = CKF_SIGN | CKF_VERIFY;
+			break;
+		case CKM_COMP_KEM_KEY_PAIR_GEN:
+			pInfo->ulMinKeySize = compKemMinSize;
+			pInfo->ulMaxKeySize = compKemMaxSize;
+			pInfo->flags = CKF_GENERATE_KEY_PAIR;
+			break;
+		case CKM_COMP_KEM:
+			pInfo->ulMinKeySize = compKemMinSize;
+			pInfo->ulMaxKeySize = compKemMaxSize;
 			pInfo->flags = CKF_ENCAPSULATE | CKF_DECAPSULATE;
 			break;
 #endif
@@ -4941,6 +4989,68 @@ CK_RV SoftHSM::GmacInit(Token* token, Session* session, CK_MECHANISM_PTR pMechan
 	return CKR_OK;
 }
 
+#ifdef WITH_COMPOSITE
+// Parse the optional CK_SIGN_ADDITIONAL_CONTEXT of the composite signature mechanisms.
+// The hedge variant only applies when signing.
+static CK_RV getCompositeSignParam(CK_MECHANISM_PTR pMechanism, bool forSigning, MLDSAMechanismParam& param, MechanismParam** mechanismParam)
+{
+	if (pMechanism->pParameter == NULL_PTR)
+	{
+		if (pMechanism->ulParameterLen != 0)
+		{
+			ERROR_MSG("Invalid parameters");
+			return CKR_ARGUMENTS_BAD;
+		}
+		return CKR_OK;
+	}
+
+	if (pMechanism->ulParameterLen != sizeof(CK_SIGN_ADDITIONAL_CONTEXT))
+	{
+		ERROR_MSG("Invalid parameters");
+		return CKR_ARGUMENTS_BAD;
+	}
+	CK_SIGN_ADDITIONAL_CONTEXT* ctx = (CK_SIGN_ADDITIONAL_CONTEXT*) pMechanism->pParameter;
+	if (forSigning && MLDSAUtil::setHedge(ctx->hedgeVariant, &param.hedgeType) != CKR_OK)
+	{
+		ERROR_MSG("Invalid parameters");
+		return CKR_ARGUMENTS_BAD;
+	}
+	if (ctx->ulContextLen > 0)
+	{
+		if (ctx->pContext == NULL_PTR || ctx->ulContextLen > 255)
+		{
+			ERROR_MSG("Invalid parameters");
+			return CKR_ARGUMENTS_BAD;
+		}
+		param.additionalContext = ByteString(ctx->pContext, ctx->ulContextLen);
+	}
+	*mechanismParam = &param;
+	return CKR_OK;
+}
+
+// A composite signature has a variable length (DER encoded ECDSA component)
+static bool isCompositeSignatureLength(PublicKey* publicKey, CK_ULONG length)
+{
+	if (!publicKey->isOfType(CompositePublicKey::type)) return false;
+	const Composite::SigSet* set = Composite::findSig(((CompositePublicKey*)publicKey)->getParameterSet());
+	return set != NULL && length >= Composite::sigMinLength(set) && length <= publicKey->getOutputLength();
+}
+
+static bool isVariableLengthSignature(PrivateKey* privateKey)
+{
+	return privateKey->isOfType(CompositePrivateKey::type);
+}
+
+// The input of CKM_COMP_SIG_EXTERNAL_HASH is PH(M)
+static bool isCompositePrehashLength(const AsymMech::Type mechanism, unsigned long prehashLength, CK_ULONG length)
+{
+	return mechanism != AsymMech::COMP_SIG_EXTERNAL_HASH || length == prehashLength;
+}
+#else
+static bool isCompositeSignatureLength(PublicKey*, CK_ULONG) { return false; }
+static bool isVariableLengthSignature(PrivateKey*) { return false; }
+#endif
+
 // AsymmetricAlgorithm version of C_SignInit
 /** Validate the signing key and mechanism parameters, then initialize session signing state. */
 CK_RV SoftHSM::AsymSignInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism, CK_OBJECT_HANDLE hKey)
@@ -5014,6 +5124,9 @@ CK_RV SoftHSM::AsymSignInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechan
 #ifdef WITH_ML_DSA
 	bool isMLDSA = false;
 	MLDSAMechanismParam mldsaParam;
+#endif
+#ifdef WITH_COMPOSITE
+	bool isComposite = false;
 #endif
 #ifdef WITH_SLH_DSA
 	bool isSLHDSA = false;
@@ -5488,6 +5601,19 @@ CK_RV SoftHSM::AsymSignInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechan
 			}
 			break;
 #endif
+#ifdef WITH_COMPOSITE
+		case CKM_COMP_SIG:
+		case CKM_COMP_SIG_EXTERNAL_HASH:
+		{
+			mechanism = pMechanism->mechanism == CKM_COMP_SIG ? AsymMech::COMP_SIG : AsymMech::COMP_SIG_EXTERNAL_HASH;
+			// PH(M) is supplied by the caller for the external hash variant
+			bAllowMultiPartOp = pMechanism->mechanism == CKM_COMP_SIG;
+			isComposite = true;
+			CK_RV compositeRv = getCompositeSignParam(pMechanism, true, mldsaParam, &mechanismParam);
+			if (compositeRv != CKR_OK) return compositeRv;
+			break;
+		}
+#endif
 #ifdef WITH_SLH_DSA
 		case CKM_SLH_DSA:
 			mechanism = AsymMech::SLHDSA;
@@ -5652,6 +5778,30 @@ CK_RV SoftHSM::AsymSignInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechan
 		}
 
 		if (MLDSAUtil::getMLDSAPrivateKey((MLDSAPrivateKey*)privateKey, token, key) != CKR_OK)
+		{
+			asymCrypto->recyclePrivateKey(privateKey);
+			CryptoFactory::i()->recycleAsymmetricAlgorithm(asymCrypto);
+			return CKR_GENERAL_ERROR;
+		}
+	}
+#endif
+#ifdef WITH_COMPOSITE
+	else if (isComposite)
+	{
+		if (keyType != CKK_COMP_SIG)
+			return CKR_KEY_TYPE_INCONSISTENT;
+
+		asymCrypto = CryptoFactory::i()->getAsymmetricAlgorithm(AsymAlgo::COMPOSITE);
+		if (asymCrypto == NULL) return CKR_MECHANISM_INVALID;
+
+		privateKey = asymCrypto->newPrivateKey();
+		if (privateKey == NULL)
+		{
+			CryptoFactory::i()->recycleAsymmetricAlgorithm(asymCrypto);
+			return CKR_HOST_MEMORY;
+		}
+
+		if (CompositeUtil::getCompositePrivateKey((CompositePrivateKey*)privateKey, token, key) != CKR_OK)
 		{
 			asymCrypto->recyclePrivateKey(privateKey);
 			CryptoFactory::i()->recycleAsymmetricAlgorithm(asymCrypto);
@@ -5958,6 +6108,16 @@ static CK_RV AsymSign(Session* session, CK_BYTE_PTR pData, CK_ULONG ulDataLen, C
 	// Size of the signature
 	CK_ULONG size = privateKey->getOutputLength();
 
+#ifdef WITH_COMPOSITE
+	if (privateKey->isOfType(CompositePrivateKey::type) &&
+	    !isCompositePrehashLength(mechanism, ((CompositePrivateKey*)privateKey)->getPrehashLength(), ulDataLen))
+	{
+		ERROR_MSG("The data length (%lu) is not the pre-hash length", ulDataLen);
+		session->resetOp();
+		return CKR_DATA_LEN_RANGE;
+	}
+#endif
+
 	// Raw RSA input must not be longer than the modulus. Check it before the size query
 	// so that both calls of a two-call client see the same error.
 	if (mechanism == AsymMech::RSA && ulDataLen > size)
@@ -6007,15 +6167,16 @@ static CK_RV AsymSign(Session* session, CK_BYTE_PTR pData, CK_ULONG ulDataLen, C
 		return CKR_GENERAL_ERROR;
 	}
 
-	// Check size
-	if (signature.size() != size)
+	// Check size; a composite signature may be shorter than the maximum
+	if (signature.size() != size &&
+	    !(isVariableLengthSignature(privateKey) && signature.size() < size))
 	{
 		ERROR_MSG("The size of the signature differs from the size of the mechanism");
 		session->resetOp();
 		return CKR_GENERAL_ERROR;
 	}
-	memcpy(pSignature, signature.byte_str(), size);
-	*pulSignatureLen = size;
+	memcpy(pSignature, signature.byte_str(), signature.size());
+	*pulSignatureLen = signature.size();
 
 	session->resetOp();
 	return CKR_OK;
@@ -6227,15 +6388,16 @@ static CK_RV AsymSignFinal(Session* session, CK_BYTE_PTR pSignature, CK_ULONG_PT
 		return CKR_GENERAL_ERROR;
 	}
 
-	// Check size
-	if (signature.size() != size)
+	// Check size; a composite signature may be shorter than the maximum
+	if (signature.size() != size &&
+	    !(isVariableLengthSignature(privateKey) && signature.size() < size))
 	{
 		ERROR_MSG("The size of the signature differs from the size of the mechanism");
 		session->resetOp();
 		return CKR_GENERAL_ERROR;
 	}
-	memcpy(pSignature, signature.byte_str(), size);
-	*pulSignatureLen = size;
+	memcpy(pSignature, signature.byte_str(), signature.size());
+	*pulSignatureLen = signature.size();
 
 	session->resetOp();
 	return CKR_OK;
@@ -6571,6 +6733,9 @@ CK_RV SoftHSM::AsymVerifyInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 #ifdef WITH_ML_DSA
 	bool isMLDSA = false;
 	MLDSAMechanismParam mldsaParam;
+#endif
+#ifdef WITH_COMPOSITE
+	bool isComposite = false;
 #endif
 #ifdef WITH_SLH_DSA
 	bool isSLHDSA = false;
@@ -7040,6 +7205,19 @@ CK_RV SoftHSM::AsymVerifyInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 			}
 			break;
 #endif
+#ifdef WITH_COMPOSITE
+		case CKM_COMP_SIG:
+		case CKM_COMP_SIG_EXTERNAL_HASH:
+		{
+			mechanism = pMechanism->mechanism == CKM_COMP_SIG ? AsymMech::COMP_SIG : AsymMech::COMP_SIG_EXTERNAL_HASH;
+			// PH(M) is supplied by the caller for the external hash variant
+			bAllowMultiPartOp = pMechanism->mechanism == CKM_COMP_SIG;
+			isComposite = true;
+			CK_RV compositeRv = getCompositeSignParam(pMechanism, false, mldsaParam, &mechanismParam);
+			if (compositeRv != CKR_OK) return compositeRv;
+			break;
+		}
+#endif
 #ifdef WITH_SLH_DSA
 		case CKM_SLH_DSA:
 			mechanism = AsymMech::SLHDSA;
@@ -7200,6 +7378,30 @@ CK_RV SoftHSM::AsymVerifyInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 		}
 	}
 #endif
+#ifdef WITH_COMPOSITE
+	else if (isComposite)
+	{
+		if (keyType != CKK_COMP_SIG)
+			return CKR_KEY_TYPE_INCONSISTENT;
+
+		asymCrypto = CryptoFactory::i()->getAsymmetricAlgorithm(AsymAlgo::COMPOSITE);
+		if (asymCrypto == NULL) return CKR_MECHANISM_INVALID;
+
+		publicKey = asymCrypto->newPublicKey();
+		if (publicKey == NULL)
+		{
+			CryptoFactory::i()->recycleAsymmetricAlgorithm(asymCrypto);
+			return CKR_HOST_MEMORY;
+		}
+
+		if (CompositeUtil::getCompositePublicKey((CompositePublicKey*)publicKey, token, key) != CKR_OK)
+		{
+			asymCrypto->recyclePublicKey(publicKey);
+			CryptoFactory::i()->recycleAsymmetricAlgorithm(asymCrypto);
+			return CKR_GENERAL_ERROR;
+		}
+	}
+#endif
 #ifdef WITH_SLH_DSA
 	else if (isSLHDSA)
 	{
@@ -7343,13 +7545,23 @@ static CK_RV AsymVerify(Session* session, CK_BYTE_PTR pData, CK_ULONG ulDataLen,
 	CK_ULONG size = publicKey->getOutputLength();
 
 	// Check buffer size
-	if (ulSignatureLen != size)
+	if (ulSignatureLen != size && !isCompositeSignatureLength(publicKey, ulSignatureLen))
 	{
 		ERROR_MSG("The size of the signature differs from the size of the mechanism");
 		DEBUG_MSG("size: %lu, ulSignatureLen: %lu", size, ulSignatureLen);
 		session->resetOp();
 		return CKR_SIGNATURE_LEN_RANGE;
 	}
+
+#ifdef WITH_COMPOSITE
+	if (publicKey->isOfType(CompositePublicKey::type) &&
+	    !isCompositePrehashLength(mechanism, ((CompositePublicKey*)publicKey)->getPrehashLength(), ulDataLen))
+	{
+		ERROR_MSG("The data length (%lu) is not the pre-hash length", ulDataLen);
+		session->resetOp();
+		return CKR_DATA_LEN_RANGE;
+	}
+#endif
 
 	// Get the data
 	ByteString data;
@@ -7565,7 +7777,7 @@ static CK_RV AsymVerifyFinal(Session* session, CK_BYTE_PTR pSignature, CK_ULONG 
 	CK_ULONG size = publicKey->getOutputLength();
 
 	// Check buffer size
-	if (ulSignatureLen != size)
+	if (ulSignatureLen != size && !isCompositeSignatureLength(publicKey, ulSignatureLen))
 	{
 		ERROR_MSG("The size of the signature differs from the size of the mechanism");
 		DEBUG_MSG("size: %lu, ulSignatureLen: %lu", size, ulSignatureLen);
@@ -7943,6 +8155,14 @@ CK_RV SoftHSM::C_GenerateKeyPair
 			keyType = CKK_ML_KEM;
 			break;
 #endif
+#ifdef WITH_COMPOSITE
+		case CKM_COMP_SIG_KEY_PAIR_GEN:
+			keyType = CKK_COMP_SIG;
+			break;
+		case CKM_COMP_KEM_KEY_PAIR_GEN:
+			keyType = CKK_COMP_KEM;
+			break;
+#endif
 		default:
 			return CKR_MECHANISM_INVALID;
 	}
@@ -7981,6 +8201,12 @@ CK_RV SoftHSM::C_GenerateKeyPair
 		return CKR_TEMPLATE_INCONSISTENT;
 	if (pMechanism->mechanism == CKM_ML_KEM_KEY_PAIR_GEN && keyType != CKK_ML_KEM)
 		return CKR_TEMPLATE_INCONSISTENT;
+#ifdef WITH_COMPOSITE
+	if (pMechanism->mechanism == CKM_COMP_SIG_KEY_PAIR_GEN && keyType != CKK_COMP_SIG)
+		return CKR_TEMPLATE_INCONSISTENT;
+	if (pMechanism->mechanism == CKM_COMP_KEM_KEY_PAIR_GEN && keyType != CKK_COMP_KEM)
+		return CKR_TEMPLATE_INCONSISTENT;
+#endif
 
 	// Extract information from the private key template that is needed to create the object.
 	CK_OBJECT_CLASS privateKeyClass = CKO_PRIVATE_KEY;
@@ -8010,6 +8236,12 @@ CK_RV SoftHSM::C_GenerateKeyPair
 		return CKR_TEMPLATE_INCONSISTENT;
 	if (pMechanism->mechanism == CKM_ML_KEM_KEY_PAIR_GEN && keyType != CKK_ML_KEM)
 		return CKR_TEMPLATE_INCONSISTENT;
+#ifdef WITH_COMPOSITE
+	if (pMechanism->mechanism == CKM_COMP_SIG_KEY_PAIR_GEN && keyType != CKK_COMP_SIG)
+		return CKR_TEMPLATE_INCONSISTENT;
+	if (pMechanism->mechanism == CKM_COMP_KEM_KEY_PAIR_GEN && keyType != CKK_COMP_KEM)
+		return CKR_TEMPLATE_INCONSISTENT;
+#endif
 
 	// Check user credentials
 	CK_RV rv = haveWrite(session->getState(), ispublicKeyToken || isprivateKeyToken, ispublicKeyPrivate || isprivateKeyPrivate);
@@ -8108,6 +8340,16 @@ CK_RV SoftHSM::C_GenerateKeyPair
 	if (pMechanism->mechanism == CKM_ML_KEM_KEY_PAIR_GEN)
 	{
 		return this->generateMLKEM(hSession,
+									 pPublicKeyTemplate, ulPublicKeyAttributeCount,
+									 pPrivateKeyTemplate, ulPrivateKeyAttributeCount,
+									 phPublicKey, phPrivateKey,
+									 ispublicKeyToken, ispublicKeyPrivate, isprivateKeyToken, isprivateKeyPrivate);
+	}
+#endif
+#ifdef WITH_COMPOSITE
+	if (pMechanism->mechanism == CKM_COMP_SIG_KEY_PAIR_GEN || pMechanism->mechanism == CKM_COMP_KEM_KEY_PAIR_GEN)
+	{
+		return this->generateComposite(hSession, keyType,
 									 pPublicKeyTemplate, ulPublicKeyAttributeCount,
 									 pPrivateKeyTemplate, ulPrivateKeyAttributeCount,
 									 phPublicKey, phPrivateKey,
@@ -10005,6 +10247,12 @@ CK_RV SoftHSM::C_EncapsulateKey
 			algo = AsymAlgo::MLKEM;
 			mech = AsymMech::MLKEM;
 			break;
+#ifdef WITH_COMPOSITE
+		case CKM_COMP_KEM:
+			algo = AsymAlgo::COMPOSITE;
+			mech = AsymMech::COMP_KEM;
+			break;
+#endif
 		default:
 			return CKR_MECHANISM_INVALID;
 	}
@@ -10017,7 +10265,22 @@ CK_RV SoftHSM::C_EncapsulateKey
 
 	PublicKey* publicKey = cipher->newPublicKey();
 
-	if (MLKEMUtil::getMLKEMPublicKey((MLKEMPublicKey*)publicKey, token, encapsulationKey) != CKR_OK)
+	CK_RV keyRv;
+#ifdef WITH_COMPOSITE
+	if (mech == AsymMech::COMP_KEM)
+	{
+		if (encapsulationKey->getUnsignedLongValue(CKA_KEY_TYPE, CKK_VENDOR_DEFINED) != CKK_COMP_KEM)
+		{
+			cipher->recyclePublicKey(publicKey);
+			CryptoFactory::i()->recycleAsymmetricAlgorithm(cipher);
+			return CKR_KEY_TYPE_INCONSISTENT;
+		}
+		keyRv = CompositeUtil::getCompositePublicKey((CompositePublicKey*)publicKey, token, encapsulationKey);
+	}
+	else
+#endif
+	keyRv = MLKEMUtil::getMLKEMPublicKey((MLKEMPublicKey*)publicKey, token, encapsulationKey);
+	if (keyRv != CKR_OK)
 	{
 		cipher->recyclePublicKey(publicKey);
 		CryptoFactory::i()->recycleAsymmetricAlgorithm(cipher);
@@ -10026,7 +10289,7 @@ CK_RV SoftHSM::C_EncapsulateKey
 
 	if (pCipherText == NULL_PTR)
 	{
-		unsigned long ctLen = ((MLKEMPublicKey*)publicKey)->getOutputLength();
+		unsigned long ctLen = publicKey->getOutputLength();
 		cipher->recyclePublicKey(publicKey);
 		CryptoFactory::i()->recycleAsymmetricAlgorithm(cipher);
 		if (ctLen == 0) return CKR_GENERAL_ERROR;
@@ -10330,6 +10593,12 @@ CK_RV SoftHSM::C_DecapsulateKey
 			algo = AsymAlgo::MLKEM;
 			mech = AsymMech::MLKEM;
 			break;
+#ifdef WITH_COMPOSITE
+		case CKM_COMP_KEM:
+			algo = AsymAlgo::COMPOSITE;
+			mech = AsymMech::COMP_KEM;
+			break;
+#endif
 		default:
 			return CKR_MECHANISM_INVALID;
 	}
@@ -10345,7 +10614,22 @@ CK_RV SoftHSM::C_DecapsulateKey
 
 	PrivateKey* privateKey = cipher->newPrivateKey();
 
-	if (MLKEMUtil::getMLKEMPrivateKey((MLKEMPrivateKey*)privateKey, token, decapsulationKey) != CKR_OK)
+	CK_RV keyRv;
+#ifdef WITH_COMPOSITE
+	if (mech == AsymMech::COMP_KEM)
+	{
+		if (decapsulationKey->getUnsignedLongValue(CKA_KEY_TYPE, CKK_VENDOR_DEFINED) != CKK_COMP_KEM)
+		{
+			cipher->recyclePrivateKey(privateKey);
+			CryptoFactory::i()->recycleAsymmetricAlgorithm(cipher);
+			return CKR_KEY_TYPE_INCONSISTENT;
+		}
+		keyRv = CompositeUtil::getCompositePrivateKey((CompositePrivateKey*)privateKey, token, decapsulationKey);
+	}
+	else
+#endif
+	keyRv = MLKEMUtil::getMLKEMPrivateKey((MLKEMPrivateKey*)privateKey, token, decapsulationKey);
+	if (keyRv != CKR_OK)
 	{
 		cipher->recyclePrivateKey(privateKey);
 		CryptoFactory::i()->recycleAsymmetricAlgorithm(cipher);
@@ -12626,7 +12910,7 @@ CK_RV SoftHSM::generateED
 	return rv;
 }
 
-#if defined(WITH_ML_DSA) || defined(WITH_ML_KEM) || defined(WITH_SLH_DSA)
+#if defined(WITH_ML_DSA) || defined(WITH_ML_KEM) || defined(WITH_SLH_DSA) || defined(WITH_COMPOSITE)
 // Look up CKA_PARAMETER_SET in a key pair generation template
 static CK_RV getTemplateParameterSet(CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount, CK_ULONG& paramSet, bool& found)
 {
@@ -12940,6 +13224,90 @@ CK_RV SoftHSM::generateMLDSA
 	// Clean up
 	mldsa->recycleKeyPair(kp);
 	CryptoFactory::i()->recycleAsymmetricAlgorithm(mldsa);
+
+	return rv;
+}
+#endif
+
+#ifdef WITH_COMPOSITE
+// Generate a composite signature (CKK_COMP_SIG) or composite KEM (CKK_COMP_KEM) key pair
+CK_RV SoftHSM::generateComposite
+(CK_SESSION_HANDLE hSession,
+	CK_KEY_TYPE keyType,
+	CK_ATTRIBUTE_PTR pPublicKeyTemplate,
+	CK_ULONG ulPublicKeyAttributeCount,
+	CK_ATTRIBUTE_PTR pPrivateKeyTemplate,
+	CK_ULONG ulPrivateKeyAttributeCount,
+	CK_OBJECT_HANDLE_PTR phPublicKey,
+	CK_OBJECT_HANDLE_PTR phPrivateKey,
+	CK_BBOOL isPublicKeyOnToken,
+	CK_BBOOL isPublicKeyPrivate,
+	CK_BBOOL isPrivateKeyOnToken,
+	CK_BBOOL isPrivateKeyPrivate)
+{
+	*phPublicKey = CK_INVALID_HANDLE;
+	*phPrivateKey = CK_INVALID_HANDLE;
+
+	// Get the session
+	SessionRef session = handleManager->getSession(hSession);
+	if (session == NULL)
+		return CKR_SESSION_HANDLE_INVALID;
+
+	// Get the token
+	Token* token = session->getToken();
+	if (token == NULL)
+		return CKR_GENERAL_ERROR;
+
+	// Extract desired key information
+	CK_ULONG paramSet = 0;
+	bool hasParamSet = false;
+	CK_RV rv = getTemplateParameterSet(pPublicKeyTemplate, ulPublicKeyAttributeCount, paramSet, hasParamSet);
+	if (rv != CKR_OK)
+		return rv;
+
+	// The parameters must be specified to be able to generate a key pair.
+	if (!hasParamSet || paramSet == 0) {
+		INFO_MSG("Missing parameter(s) CKA_PARAMETER_SET in pPublicKeyTemplate");
+		return CKR_TEMPLATE_INCOMPLETE;
+	}
+
+	bool supported = keyType == CKK_COMP_SIG ? Composite::findSig(paramSet) != NULL : Composite::findKem(paramSet) != NULL;
+	if (!supported) {
+		INFO_MSG("Unsupported parameter set: %lu", (unsigned long)paramSet);
+		return CKR_PARAMETER_SET_NOT_SUPPORTED;
+	}
+
+	// Set the parameters
+	CompositeParameters p;
+	p.setKeyType(keyType);
+	p.setParameterSet(paramSet);
+
+	// Generate key pair
+	AsymmetricKeyPair* kp = NULL;
+	AsymmetricAlgorithm* composite = CryptoFactory::i()->getAsymmetricAlgorithm(AsymAlgo::COMPOSITE);
+	if (composite == NULL) return CKR_GENERAL_ERROR;
+	if (!composite->generateKeyPair(&kp, &p))
+	{
+		ERROR_MSG("Could not generate key pair");
+		CryptoFactory::i()->recycleAsymmetricAlgorithm(composite);
+		return CKR_GENERAL_ERROR;
+	}
+
+	CompositePublicKey* pub = (CompositePublicKey*) kp->getPublicKey();
+	CompositePrivateKey* priv = (CompositePrivateKey*) kp->getPrivateKey();
+
+	// Store the key pair; the private value holds the seed of the ML component, so there is no CKA_SEED
+	rv = this->storePQCKeyPair(hSession, token, keyType,
+				   keyType == CKK_COMP_SIG ? CKM_COMP_SIG_KEY_PAIR_GEN : CKM_COMP_KEM_KEY_PAIR_GEN, paramSet,
+				   pub->getValue(), priv->getValue(), NULL,
+				   pPublicKeyTemplate, ulPublicKeyAttributeCount,
+				   pPrivateKeyTemplate, ulPrivateKeyAttributeCount,
+				   phPublicKey, phPrivateKey,
+				   isPublicKeyOnToken, isPublicKeyPrivate, isPrivateKeyOnToken, isPrivateKeyPrivate);
+
+	// Clean up
+	composite->recycleKeyPair(kp);
+	CryptoFactory::i()->recycleAsymmetricAlgorithm(composite);
 
 	return rv;
 }
@@ -15481,6 +15849,80 @@ CK_RV SoftHSM::deriveSymmetric
 	return rv;
 }
 
+#ifdef WITH_COMPOSITE
+// Check the parameter set and value length of an imported composite key.
+// The traditional component has a variable length, so only a range is checked.
+static CK_RV checkCompositeKeyTemplate(CK_OBJECT_CLASS objClass, CK_KEY_TYPE keyType, CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount)
+{
+	CK_ULONG parameterSet = 0;
+	bool hasParameterSet = false;
+	const CK_ATTRIBUTE* value = NULL;
+	for (CK_ULONG i = 0; i < ulCount; ++i)
+	{
+		if (pTemplate[i].type == CKA_PARAMETER_SET)
+		{
+			if (pTemplate[i].pValue == NULL || pTemplate[i].ulValueLen != sizeof(parameterSet))
+				return CKR_ATTRIBUTE_VALUE_INVALID;
+			memcpy(&parameterSet, pTemplate[i].pValue, sizeof(parameterSet));
+			hasParameterSet = true;
+		}
+		if (pTemplate[i].type == CKA_VALUE)
+			value = &pTemplate[i];
+	}
+	// Missing attributes are reported by the attribute checks of the object
+	if (!hasParameterSet)
+		return CKR_OK;
+
+	size_t minLength = 0, maxLength = 0;
+	if (keyType == CKK_COMP_SIG)
+	{
+		const Composite::SigSet* set = Composite::findSig(parameterSet);
+		if (set != NULL)
+		{
+			if (objClass == CKO_PUBLIC_KEY)
+			{
+				minLength = Composite::sigPublicKeyMinLength(set);
+				maxLength = Composite::sigPublicKeyLength(set);
+			}
+			else
+			{
+				minLength = Composite::MLDSA_SEED_LENGTH + 1;
+				maxLength = (size_t)-1;
+			}
+		}
+	}
+	else
+	{
+		const Composite::KemSet* set = Composite::findKem(parameterSet);
+		if (set != NULL)
+		{
+			if (objClass == CKO_PUBLIC_KEY)
+			{
+				minLength = Composite::kemPublicKeyMinLength(set);
+				maxLength = Composite::kemPublicKeyLength(set);
+			}
+			else
+			{
+				minLength = Composite::MLKEM_SEED_LENGTH + 1;
+				maxLength = (size_t)-1;
+			}
+		}
+	}
+	if (maxLength == 0)
+	{
+		INFO_MSG("Unsupported parameter set: %lu", (unsigned long)parameterSet);
+		return CKR_ATTRIBUTE_VALUE_INVALID;
+	}
+	if (value != NULL && (value->pValue == NULL || value->ulValueLen < minLength || value->ulValueLen > maxLength))
+	{
+		INFO_MSG("CKA_VALUE does not match the length of the parameter set");
+		return CKR_ATTRIBUTE_VALUE_INVALID;
+	}
+
+	return CKR_OK;
+}
+#endif
+
 #if defined(WITH_ML_DSA) || defined(WITH_ML_KEM) || defined(WITH_SLH_DSA)
 // Get the CKA_VALUE length of a PQC key, 0 if the parameter set is unsupported
 static CK_ULONG getPQCKeyValueLength(CK_KEY_TYPE keyType, CK_OBJECT_CLASS objClass, CK_ULONG parameterSet, bool& known)
@@ -15626,6 +16068,15 @@ CK_RV SoftHSM::CreateObject(CK_SESSION_HANDLE hSession, CK_ATTRIBUTE_PTR pTempla
 	if (op == OBJECT_OP_CREATE && (objClass == CKO_PUBLIC_KEY || objClass == CKO_PRIVATE_KEY))
 	{
 		rv = checkPQCKeyTemplate(objClass, keyType, pTemplate, ulCount);
+		if (rv != CKR_OK)
+			return rv;
+	}
+#endif
+#ifdef WITH_COMPOSITE
+	if (op == OBJECT_OP_CREATE && (objClass == CKO_PUBLIC_KEY || objClass == CKO_PRIVATE_KEY) &&
+	    (keyType == CKK_COMP_SIG || keyType == CKK_COMP_KEM))
+	{
+		rv = checkCompositeKeyTemplate(objClass, keyType, pTemplate, ulCount);
 		if (rv != CKR_OK)
 			return rv;
 	}

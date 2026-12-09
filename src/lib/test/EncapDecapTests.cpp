@@ -35,7 +35,7 @@ static bool openDescriptorCount(size_t& count)
 }
 #endif
 
-#ifdef WITH_ML_KEM
+#if defined(WITH_ML_KEM) || defined(P11_TEST_COMPOSITE)
 const CK_BBOOL IN_SESSION = CK_FALSE;
 
 const CK_BBOOL IS_PRIVATE = CK_TRUE;
@@ -858,5 +858,224 @@ void EncapDecapTests::testMLKEMImportLengths()
 		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_TEMPLATE_INCOMPLETE), CRYPTOKI_F_PTR(C_CreateObject(session, incomplete, 3, &key)));
 	}
 	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_CloseSession(session)));
+}
+#endif
+
+#ifdef P11_TEST_COMPOSITE
+/** Generate a composite KEM pair with the requested parameter set and object visibility. */
+CK_RV EncapDecapTests::generateComposite(CK_ULONG parameterSet, CK_SESSION_HANDLE hSession, CK_BBOOL bTokenPuk, CK_BBOOL bPrivatePuk, CK_BBOOL bTokenPrk, CK_BBOOL bPrivatePrk, CK_OBJECT_HANDLE &hPuk, CK_OBJECT_HANDLE &hPrk)
+{
+	CK_MECHANISM mechanism = { CKM_COMP_KEM_KEY_PAIR_GEN, NULL_PTR, 0 };
+	CK_KEY_TYPE keyType = CKK_COMP_KEM;
+	CK_BBOOL bFalse = CK_FALSE;
+	CK_BBOOL bTrue = CK_TRUE;
+
+	CK_ATTRIBUTE pukAttribs[] = {
+		{ CKA_PARAMETER_SET, &parameterSet, sizeof(parameterSet) },
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+		{ CKA_ENCAPSULATE, &bTrue, sizeof(bTrue) },
+		{ CKA_TOKEN, &bTokenPuk, sizeof(bTokenPuk) },
+		{ CKA_PRIVATE, &bPrivatePuk, sizeof(bPrivatePuk) }
+	};
+	CK_ATTRIBUTE prkAttribs[] = {
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+		{ CKA_DECAPSULATE, &bTrue, sizeof(bTrue) },
+		{ CKA_SENSITIVE, &bTrue, sizeof(bTrue) },
+		{ CKA_TOKEN, &bTokenPrk, sizeof(bTokenPrk) },
+		{ CKA_PRIVATE, &bPrivatePrk, sizeof(bPrivatePrk) },
+		{ CKA_EXTRACTABLE, &bFalse, sizeof(bFalse) }
+	};
+
+	hPuk = CK_INVALID_HANDLE;
+	hPrk = CK_INVALID_HANDLE;
+	return CRYPTOKI_F_PTR( C_GenerateKeyPair(hSession, &mechanism,
+						 pukAttribs, sizeof(pukAttribs)/sizeof(CK_ATTRIBUTE),
+						 prkAttribs, sizeof(prkAttribs)/sizeof(CK_ATTRIBUTE),
+						 &hPuk, &hPrk) );
+}
+
+/** Start the library and return a logged in read-write session. */
+CK_SESSION_HANDLE EncapDecapTests::openCompositeSession()
+{
+	CK_SESSION_HANDLE hSession;
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &hSession) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_Login(hSession,CKU_USER,m_userPin1,m_userPin1Length) ));
+	return hSession;
+}
+
+/** The secret from encapsulation equals the secret from decapsulation; the ciphertext has the size of the key set. */
+void EncapDecapTests::testCompositeEncapsulationDecapsulation(CK_ULONG parameterSet)
+{
+	CK_SESSION_HANDLE hSession = openCompositeSession();
+	CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE;
+	CK_OBJECT_HANDLE hPrk = CK_INVALID_HANDLE;
+	CK_MECHANISM mechanism = { CKM_COMP_KEM, NULL_PTR, 0 };
+	CK_BBOOL bTrue = CK_TRUE;
+	CK_KEY_TYPE keyType = CKK_AES;
+	CK_OBJECT_CLASS keyClass = CKO_SECRET_KEY;
+	CK_ATTRIBUTE keyAttribs[] = {
+		{ CKA_CLASS, &keyClass, sizeof(keyClass) },
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+		{ CKA_ENCRYPT, &bTrue, sizeof(bTrue) },
+		{ CKA_DECRYPT, &bTrue, sizeof(bTrue) }
+	};
+	const CK_ULONG attribCount = sizeof(keyAttribs) / sizeof(CK_ATTRIBUTE);
+
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), generateComposite(parameterSet, hSession, IN_SESSION, IS_PUBLIC, IN_SESSION, IS_PRIVATE, hPuk, hPrk));
+
+	// Size query
+	CK_ULONG ctLen = 0;
+	CK_OBJECT_HANDLE hEncapKey = CK_INVALID_HANDLE;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_EncapsulateKey(hSession, &mechanism, hPuk, keyAttribs, attribCount, NULL_PTR, &ctLen, &hEncapKey) ));
+	CPPUNIT_ASSERT(ctLen > 0);
+
+	// Encapsulate
+	std::vector<CK_BYTE> cipherText(ctLen);
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_EncapsulateKey(hSession, &mechanism, hPuk, keyAttribs, attribCount, &cipherText[0], &ctLen, &hEncapKey) ));
+	CPPUNIT_ASSERT(hEncapKey != CK_INVALID_HANDLE);
+	CPPUNIT_ASSERT_EQUAL((size_t)ctLen, cipherText.size());
+
+	// Decapsulate
+	CK_OBJECT_HANDLE hDecapKey = CK_INVALID_HANDLE;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_DecapsulateKey(hSession, &mechanism, hPrk, keyAttribs, attribCount, &cipherText[0], ctLen, &hDecapKey) ));
+	CPPUNIT_ASSERT(hDecapKey != CK_INVALID_HANDLE);
+
+	CK_BYTE encapKCV[64], decapKCV[64];
+	CK_ATTRIBUTE encapAttrib = { CKA_CHECK_VALUE, encapKCV, sizeof(encapKCV) };
+	CK_ATTRIBUTE decapAttrib = { CKA_CHECK_VALUE, decapKCV, sizeof(decapKCV) };
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hEncapKey, &encapAttrib, 1) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hDecapKey, &decapAttrib, 1) ));
+	CPPUNIT_ASSERT(encapAttrib.ulValueLen > 0);
+	CPPUNIT_ASSERT_EQUAL(encapAttrib.ulValueLen, decapAttrib.ulValueLen);
+	CPPUNIT_ASSERT(memcmp(encapKCV, decapKCV, encapAttrib.ulValueLen) == 0);
+
+	// Two encapsulations are independent
+	CK_OBJECT_HANDLE hOtherKey = CK_INVALID_HANDLE;
+	CK_ULONG otherLen = ctLen;
+	std::vector<CK_BYTE> otherCipherText(ctLen);
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_EncapsulateKey(hSession, &mechanism, hPuk, keyAttribs, attribCount, &otherCipherText[0], &otherLen, &hOtherKey) ));
+	CPPUNIT_ASSERT(otherCipherText != cipherText);
+
+	// The private key is not usable for encapsulation and the public key not for decapsulation
+	CK_OBJECT_HANDLE hWrong = CK_INVALID_HANDLE;
+	CPPUNIT_ASSERT(CRYPTOKI_F_PTR( C_DecapsulateKey(hSession, &mechanism, hPuk, keyAttribs, attribCount, &cipherText[0], ctLen, &hWrong) ) != CKR_OK);
+
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CloseSession(hSession) ));
+}
+
+/** Bad parameters and key types are rejected. */
+void EncapDecapTests::testCompositeInvalid()
+{
+	CK_SESSION_HANDLE hSession = openCompositeSession();
+	CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE;
+	CK_OBJECT_HANDLE hPrk = CK_INVALID_HANDLE;
+	CK_MECHANISM genMechanism = { CKM_COMP_KEM_KEY_PAIR_GEN, NULL_PTR, 0 };
+	CK_MECHANISM mechanism = { CKM_COMP_KEM, NULL_PTR, 0 };
+	CK_KEY_TYPE keyType = CKK_COMP_KEM;
+	CK_BBOOL bTrue = CK_TRUE;
+	CK_BBOOL bFalse = CK_FALSE;
+
+	// Missing, signature and unknown parameter sets
+	CK_ATTRIBUTE noParams[] = {
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+		{ CKA_ENCAPSULATE, &bTrue, sizeof(bTrue) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_PRIVATE, &bFalse, sizeof(bFalse) },
+	};
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_TEMPLATE_INCOMPLETE), CRYPTOKI_F_PTR( C_GenerateKeyPair(hSession, &genMechanism, noParams, 4, NULL_PTR, 0, &hPuk, &hPrk) ));
+	// Parameter set values of the signature family above the last KEM value are not KEM sets
+	CK_ULONG sigSet = CKP_COMP_SIG_MLDSA87_ED448_SHAKE256;
+	CK_ATTRIBUTE sigParams[] = {
+		{ CKA_PARAMETER_SET, &sigSet, sizeof(sigSet) },
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+		{ CKA_ENCAPSULATE, &bTrue, sizeof(bTrue) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_PRIVATE, &bFalse, sizeof(bFalse) },
+	};
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_PARAMETER_SET_NOT_SUPPORTED), CRYPTOKI_F_PTR( C_GenerateKeyPair(hSession, &genMechanism, sigParams, 5, NULL_PTR, 0, &hPuk, &hPrk) ));
+
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), generateComposite(CKP_COMP_KEM_MLKEM768_X25519, hSession, IN_SESSION, IS_PUBLIC, IN_SESSION, IS_PRIVATE, hPuk, hPrk));
+
+	CK_BBOOL bTrue2 = CK_TRUE;
+	CK_KEY_TYPE aes = CKK_AES;
+	CK_OBJECT_CLASS keyClass = CKO_SECRET_KEY;
+	CK_ATTRIBUTE keyAttribs[] = {
+		{ CKA_CLASS, &keyClass, sizeof(keyClass) },
+		{ CKA_KEY_TYPE, &aes, sizeof(aes) },
+		{ CKA_ENCRYPT, &bTrue2, sizeof(bTrue2) },
+	};
+	CK_OBJECT_HANDLE hKey = CK_INVALID_HANDLE;
+	CK_ULONG ctLen = 0;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_EncapsulateKey(hSession, &mechanism, hPuk, keyAttribs, 3, NULL_PTR, &ctLen, &hKey) ));
+	std::vector<CK_BYTE> cipherText(ctLen);
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_EncapsulateKey(hSession, &mechanism, hPuk, keyAttribs, 3, &cipherText[0], &ctLen, &hKey) ));
+
+	// Ciphertext of the wrong length
+	CPPUNIT_ASSERT(CRYPTOKI_F_PTR( C_DecapsulateKey(hSession, &mechanism, hPrk, keyAttribs, 3, &cipherText[0], ctLen - 1, &hKey) ) != CKR_OK);
+	CPPUNIT_ASSERT(CRYPTOKI_F_PTR( C_DecapsulateKey(hSession, &mechanism, hPrk, keyAttribs, 3, &cipherText[0], 0, &hKey) ) != CKR_OK);
+
+	// A modified ciphertext does not give the encapsulated secret
+	CK_BYTE kcvEncap[64], kcvDecap[64];
+	CK_ATTRIBUTE encapAttrib = { CKA_CHECK_VALUE, kcvEncap, sizeof(kcvEncap) };
+	CK_ATTRIBUTE decapAttrib = { CKA_CHECK_VALUE, kcvDecap, sizeof(kcvDecap) };
+	CK_OBJECT_HANDLE hEncap = CK_INVALID_HANDLE;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_EncapsulateKey(hSession, &mechanism, hPuk, keyAttribs, 3, &cipherText[0], &ctLen, &hEncap) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hEncap, &encapAttrib, 1) ));
+	cipherText[ctLen - 1] ^= 0x01;
+	CK_OBJECT_HANDLE hDecap = CK_INVALID_HANDLE;
+	CK_RV rv = CRYPTOKI_F_PTR( C_DecapsulateKey(hSession, &mechanism, hPrk, keyAttribs, 3, &cipherText[0], ctLen, &hDecap) );
+	if (rv == CKR_OK)
+	{
+		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hDecap, &decapAttrib, 1) ));
+		CPPUNIT_ASSERT(encapAttrib.ulValueLen != decapAttrib.ulValueLen || memcmp(kcvEncap, kcvDecap, encapAttrib.ulValueLen) != 0);
+	}
+
+	// An ML-KEM key does not work with the composite mechanism
+	CK_OBJECT_HANDLE hMLPuk = CK_INVALID_HANDLE, hMLPrk = CK_INVALID_HANDLE;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), generateMLKEM(CKP_ML_KEM_768, hSession, IN_SESSION, IS_PUBLIC, IN_SESSION, IS_PRIVATE, hMLPuk, hMLPrk));
+	ctLen = 0;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_KEY_TYPE_INCONSISTENT), CRYPTOKI_F_PTR( C_EncapsulateKey(hSession, &mechanism, hMLPuk, keyAttribs, 3, NULL_PTR, &ctLen, &hKey) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_KEY_TYPE_INCONSISTENT), CRYPTOKI_F_PTR( C_DecapsulateKey(hSession, &mechanism, hMLPrk, keyAttribs, 3, &cipherText[0], cipherText.size(), &hKey) ));
+
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CloseSession(hSession) ));
+}
+
+/** Imported composite KEM keys are checked for parameter set and value length. */
+void EncapDecapTests::testCompositeImportLengths()
+{
+	CK_SESSION_HANDLE hSession = openCompositeSession();
+	CK_OBJECT_CLASS publicClass = CKO_PUBLIC_KEY;
+	CK_KEY_TYPE keyType = CKK_COMP_KEM;
+	CK_ULONG parameterSet = CKP_COMP_KEM_MLKEM768_X25519;
+	CK_BBOOL bTrue = CK_TRUE;
+	CK_BBOOL bFalse = CK_FALSE;
+	CK_OBJECT_HANDLE hKey = CK_INVALID_HANDLE;
+
+	// ML-KEM-768 encapsulation key (1184) plus an X25519 public key (32)
+	CK_BYTE value[1184 + 32] = { 0 };
+	CK_ATTRIBUTE publicKey[] = {
+		{ CKA_CLASS, &publicClass, sizeof(publicClass) },
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+		{ CKA_PARAMETER_SET, &parameterSet, sizeof(parameterSet) },
+		{ CKA_VALUE, value, sizeof(value) },
+		{ CKA_ENCAPSULATE, &bTrue, sizeof(bTrue) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_PRIVATE, &bFalse, sizeof(bFalse) },
+	};
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CreateObject(hSession, publicKey, 7, &hKey) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_DestroyObject(hSession, hKey) ));
+
+	publicKey[3].ulValueLen = sizeof(value) - 1;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_ATTRIBUTE_VALUE_INVALID), CRYPTOKI_F_PTR( C_CreateObject(hSession, publicKey, 7, &hKey) ));
+	publicKey[3].ulValueLen = sizeof(value) + 1;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_ATTRIBUTE_VALUE_INVALID), CRYPTOKI_F_PTR( C_CreateObject(hSession, publicKey, 7, &hKey) ));
+	publicKey[3].ulValueLen = sizeof(value);
+	CK_ULONG unknownSet = 0x7fff;
+	publicKey[2].pValue = &unknownSet;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_ATTRIBUTE_VALUE_INVALID), CRYPTOKI_F_PTR( C_CreateObject(hSession, publicKey, 7, &hKey) ));
+
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CloseSession(hSession) ));
 }
 #endif

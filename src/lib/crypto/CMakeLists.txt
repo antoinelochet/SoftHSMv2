@@ -32,6 +32,9 @@ set(SOURCES AESKey.cpp
             GOSTPublicKey.cpp
             HashAlgorithm.cpp
             MacAlgorithm.cpp
+            CompositeKeys.cpp
+            CompositeParameters.cpp
+            CompositeUtil.cpp
             MLDSAMechanismParam.cpp
             MLDSAParameters.cpp
             MLDSAPrivateKey.cpp
@@ -89,6 +92,7 @@ if(WITH_OPENSSL)
                         OSSLGOSTR3411.cpp
                         OSSLHMAC.cpp
                         OSSLMD5.cpp
+                        OSSLComposite.cpp
                         OSSLMLDSA.cpp
                         OSSLMLDSAKeyPair.cpp
                         OSSLMLDSAPrivateKey.cpp
