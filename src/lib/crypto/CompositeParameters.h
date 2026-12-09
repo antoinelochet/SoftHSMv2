@@ -50,6 +50,7 @@ namespace Composite
 		const char* curve;		// OpenSSL short curve name, NULL if not ECDSA
 		const char* prehash;		// "SHA256", "SHA512" or "SHAKE256"
 		size_t prehashLength;		// Length of PH(M) in bytes
+		unsigned oidArc;		// Last arc of the OID 1.3.6.1.5.5.7.6
 	};
 
 	// Composite KEM parameter set
@@ -62,11 +63,15 @@ namespace Composite
 		Trad trad;
 		unsigned rsaBits;
 		const char* curve;
+		unsigned oidArc;		// Last arc of the OID 1.3.6.1.5.5.7.6
 	};
 
 	// Lookup; NULL if the parameter set is not supported
 	const SigSet* findSig(unsigned long parameterSet);
 	const KemSet* findKem(unsigned long parameterSet);
+
+	// DER SubjectPublicKeyInfo for CKA_PUBLIC_KEY_INFO, empty if the parameter set is unsupported
+	ByteString publicKeyInfo(unsigned long keyType, unsigned long parameterSet, const ByteString& publicValue);
 
 	// Sizes in bytes
 	size_t sigPublicKeyLength(const SigSet* set);		// maximum

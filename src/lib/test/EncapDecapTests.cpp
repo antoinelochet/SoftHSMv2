@@ -1107,6 +1107,18 @@ static std::vector<CK_BYTE> katFromBase64(const char* text)
 	return out;
 }
 
+/** Decode hex into a byte vector. */
+static std::vector<CK_BYTE> katFromHex(const char* text)
+{
+	std::vector<CK_BYTE> out;
+	for (const char* p = text; p[0] != '\0' && p[1] != '\0'; p += 2)
+	{
+		char pair[3] = { p[0], p[1], '\0' };
+		out.push_back((CK_BYTE)strtoul(pair, NULL, 16));
+	}
+	return out;
+}
+
 /** Import the published composite KEM keys and decapsulate the published ciphertexts. */
 void EncapDecapTests::testCompositeKnownAnswers()
 {
@@ -1151,6 +1163,19 @@ void EncapDecapTests::testCompositeKnownAnswers()
 		CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE, hPrk = CK_INVALID_HANDLE;
 		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CreateObject(hSession, publicKey, 7, &hPuk) ));
 		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CreateObject(hSession, privateKey, 7, &hPrk) ));
+
+		// CKA_PUBLIC_KEY_INFO of the imported public key is the SubjectPublicKeyInfo of the published certificate
+		std::string header;
+		for (const CompositeSpkiKAT& spki : compositeKemSpkiKATs)
+			if (name == spki.name) header = spki.header;
+		CPPUNIT_ASSERT_MESSAGE(name, header.size() > 0);
+		std::vector<CK_BYTE> expectedInfo = katFromHex(header.c_str());
+		expectedInfo.insert(expectedInfo.end(), ek.begin(), ek.end());
+		std::vector<CK_BYTE> info(expectedInfo.size() + 16);
+		CK_ATTRIBUTE infoAttrib = { CKA_PUBLIC_KEY_INFO, &info[0], (CK_ULONG)info.size() };
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hPuk, &infoAttrib, 1) ));
+		info.resize(infoAttrib.ulValueLen);
+		CPPUNIT_ASSERT_MESSAGE(name, info == expectedInfo);
 
 		// The published shared secret as an AES key gives the expected check value
 		CK_ATTRIBUTE expectedKey[] = {

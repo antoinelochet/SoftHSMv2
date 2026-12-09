@@ -3164,6 +3164,22 @@ void SignVerifyTests::testCompositeTokenKeys()
 	signVerifySingle(CKM_COMP_SIG, hSession, hPuk, hPrk);
 	signVerifyMulti(CKM_COMP_SIG, hSession, hPuk, hPrk);
 
+	// Both keys carry the SubjectPublicKeyInfo: a DER SEQUENCE that ends with the public value
+	CK_BYTE publicValue[4096];
+	CK_BYTE publicInfo[4096];
+	CK_BYTE privateInfo[4096];
+	CK_ATTRIBUTE getPublicValue = { CKA_VALUE, publicValue, sizeof(publicValue) };
+	CK_ATTRIBUTE getPublicInfo = { CKA_PUBLIC_KEY_INFO, publicInfo, sizeof(publicInfo) };
+	CK_ATTRIBUTE getPrivateInfo = { CKA_PUBLIC_KEY_INFO, privateInfo, sizeof(privateInfo) };
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hPuk, &getPublicValue, 1) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hPuk, &getPublicInfo, 1) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hPrk, &getPrivateInfo, 1) ));
+	CPPUNIT_ASSERT(getPublicInfo.ulValueLen > getPublicValue.ulValueLen);
+	CPPUNIT_ASSERT_EQUAL((CK_BYTE)0x30, publicInfo[0]);
+	CPPUNIT_ASSERT(memcmp(publicInfo + getPublicInfo.ulValueLen - getPublicValue.ulValueLen, publicValue, getPublicValue.ulValueLen) == 0);
+	CPPUNIT_ASSERT_EQUAL(getPublicInfo.ulValueLen, getPrivateInfo.ulValueLen);
+	CPPUNIT_ASSERT(memcmp(publicInfo, privateInfo, getPublicInfo.ulValueLen) == 0);
+
 	// The private key value is sensitive
 	CK_BYTE value[16];
 	CK_ATTRIBUTE valueAttrib = { CKA_VALUE, value, sizeof(value) };
@@ -3427,6 +3443,18 @@ static std::vector<CK_BYTE> katFromBase64(const char* text)
 	return out;
 }
 
+/** Decode hex into a byte vector. */
+static std::vector<CK_BYTE> katFromHex(const char* text)
+{
+	std::vector<CK_BYTE> out;
+	for (const char* p = text; p[0] != '\0' && p[1] != '\0'; p += 2)
+	{
+		char pair[3] = { p[0], p[1], '\0' };
+		out.push_back((CK_BYTE)strtoul(pair, NULL, 16));
+	}
+	return out;
+}
+
 /** Import the published RFC 10073 keys and check the published signatures through the PKCS#11 interface. */
 void SignVerifyTests::testCompositeKnownAnswers()
 {
@@ -3473,6 +3501,19 @@ void SignVerifyTests::testCompositeKnownAnswers()
 		CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE, hPrk = CK_INVALID_HANDLE;
 		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CreateObject(hSession, publicKey, 7, &hPuk) ));
 		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CreateObject(hSession, privateKey, 7, &hPrk) ));
+
+		// CKA_PUBLIC_KEY_INFO of the imported public key is the SubjectPublicKeyInfo of the published certificate
+		std::string header;
+		for (const CompositeSpkiKAT& spki : compositeSigSpkiKATs)
+			if (name == spki.name) header = spki.header;
+		CPPUNIT_ASSERT_MESSAGE(name, header.size() > 0);
+		std::vector<CK_BYTE> expectedInfo = katFromHex(header.c_str());
+		expectedInfo.insert(expectedInfo.end(), pk.begin(), pk.end());
+		std::vector<CK_BYTE> info(expectedInfo.size() + 16);
+		CK_ATTRIBUTE infoAttrib = { CKA_PUBLIC_KEY_INFO, &info[0], (CK_ULONG)info.size() };
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hPuk, &infoAttrib, 1) ));
+		info.resize(infoAttrib.ulValueLen);
+		CPPUNIT_ASSERT_MESSAGE(name, info == expectedInfo);
 
 		// Published signatures verify, one-shot and multipart; the context is part of what is signed
 		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_VerifyInit(hSession, &plain, hPuk) ));

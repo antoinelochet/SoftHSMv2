@@ -12941,6 +12941,29 @@ static CK_RV getTemplateParameterSet(CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCoun
 	return CKR_OK;
 }
 
+#ifdef WITH_COMPOSITE
+// Store CKA_PUBLIC_KEY_INFO of a composite key; other key types are left alone.
+// The caller owns the transaction on the object.
+static bool setCompositePublicKeyInfo(OSObject* object, Token* token, bool isPrivate, CK_KEY_TYPE keyType, CK_ULONG parameterSet, const ByteString& publicValue)
+{
+	if (keyType != CKK_COMP_SIG && keyType != CKK_COMP_KEM) return true;
+
+	ByteString info = Composite::publicKeyInfo(keyType, parameterSet, publicValue);
+	if (info.size() == 0) return false;
+
+	ByteString value;
+	if (isPrivate)
+	{
+		if (!token->encrypt(info, value)) return false;
+	}
+	else
+	{
+		value = info;
+	}
+	return object->setAttribute(CKA_PUBLIC_KEY_INFO, value);
+}
+#endif
+
 // Store a generated ML-DSA, ML-KEM or SLH-DSA key pair
 CK_RV SoftHSM::storePQCKeyPair
 (CK_SESSION_HANDLE hSession,
@@ -13026,6 +13049,9 @@ CK_RV SoftHSM::storePQCKeyPair
 				}
 				bOK = bOK && osobject->setAttribute(CKA_PARAMETER_SET, parameterSet);
 				bOK = bOK && osobject->setAttribute(CKA_VALUE, value);
+#ifdef WITH_COMPOSITE
+				bOK = bOK && setCompositePublicKeyInfo(osobject.get(), token, isPublicKeyPrivate != CK_FALSE, keyType, parameterSet, publicValue);
+#endif
 
 				if (bOK)
 					bOK = osobject->commitTransaction();
@@ -13112,6 +13138,9 @@ CK_RV SoftHSM::storePQCKeyPair
 				bOK = bOK && osobject->setAttribute(CKA_VALUE, value);
 				if (privateSeed != NULL)
 					bOK = bOK && osobject->setAttribute(CKA_SEED, seed);
+#ifdef WITH_COMPOSITE
+				bOK = bOK && setCompositePublicKeyInfo(osobject.get(), token, isPrivateKeyPrivate != CK_FALSE, keyType, parameterSet, publicValue);
+#endif
 
 				if (bOK)
 					bOK = osobject->commitTransaction();
@@ -16154,6 +16183,34 @@ CK_RV SoftHSM::CreateObject(CK_SESSION_HANDLE hSession, CK_ATTRIBUTE_PTR pTempla
 			object->destroyObject();
 			return CKR_GENERAL_ERROR;
 		}
+
+#ifdef WITH_COMPOSITE
+		// Compute CKA_PUBLIC_KEY_INFO of an imported composite public key unless it is supplied
+		if (objClass == CKO_PUBLIC_KEY && (keyType == CKK_COMP_SIG || keyType == CKK_COMP_KEM))
+		{
+			CK_ULONG parameterSet = 0;
+			ByteString publicValue;
+			bool hasInfo = false;
+			for (CK_ULONG i = 0; i < ulCount; ++i)
+			{
+				if (pTemplate[i].type == CKA_PARAMETER_SET && pTemplate[i].ulValueLen == sizeof(parameterSet))
+					memcpy(&parameterSet, pTemplate[i].pValue, sizeof(parameterSet));
+				if (pTemplate[i].type == CKA_VALUE)
+					publicValue = ByteString((unsigned char*)pTemplate[i].pValue, pTemplate[i].ulValueLen);
+				if (pTemplate[i].type == CKA_PUBLIC_KEY_INFO && pTemplate[i].ulValueLen > 0)
+					hasInfo = true;
+			}
+			if (!hasInfo &&
+			    (!object->startTransaction() ||
+			    !setCompositePublicKeyInfo(object, token, isPrivate != CK_FALSE, keyType, parameterSet, publicValue) ||
+			    !object->commitTransaction()))
+			{
+				object->abortTransaction();
+				object->destroyObject();
+				return CKR_GENERAL_ERROR;
+			}
+		}
+#endif
 
 		if ((objClass == CKO_SECRET_KEY || objClass == CKO_PRIVATE_KEY) &&
 		    (!object->startTransaction() ||

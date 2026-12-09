@@ -495,6 +495,40 @@ void CompositeTests::testKemKnownAnswers()
 	}
 }
 
+// CKA_PUBLIC_KEY_INFO is the SubjectPublicKeyInfo of the published certificates
+void CompositeTests::testPublicKeyInfo()
+{
+	for (const CompositeSigKAT& kat : compositeSigKATs)
+	{
+		bool found = false;
+		for (const CompositeSpkiKAT& spki : compositeSigSpkiKATs)
+		{
+			if (strcmp(spki.name, kat.name) != 0) continue;
+			found = true;
+			ByteString pk = fromBase64(kat.pk);
+			CPPUNIT_ASSERT_MESSAGE(kat.name, Composite::publicKeyInfo(CKK_COMP_SIG, kat.parameterSet, pk) == ByteString(spki.header) + pk);
+		}
+		CPPUNIT_ASSERT_MESSAGE(kat.name, found);
+	}
+
+	for (const CompositeKemKAT& kat : compositeKemKATs)
+	{
+		bool found = false;
+		for (const CompositeSpkiKAT& spki : compositeKemSpkiKATs)
+		{
+			if (strcmp(spki.name, kat.name) != 0) continue;
+			found = true;
+			ByteString ek = fromBase64(kat.ek);
+			CPPUNIT_ASSERT_MESSAGE(kat.name, Composite::publicKeyInfo(CKK_COMP_KEM, kat.parameterSet, ek) == ByteString(spki.header) + ek);
+		}
+		CPPUNIT_ASSERT_MESSAGE(kat.name, found);
+	}
+
+	// Unknown parameter sets and key types have none
+	CPPUNIT_ASSERT(Composite::publicKeyInfo(CKK_COMP_SIG, 0x7fff, bytesOf("x")).size() == 0);
+	CPPUNIT_ASSERT(Composite::publicKeyInfo(CKK_ML_DSA, CKP_COMP_SIG_MLDSA44_ED25519_SHA512, bytesOf("x")).size() == 0);
+}
+
 // Signature keys do not encapsulate and KEM keys do not sign
 void CompositeTests::testKeyTypeIsEnforced()
 {
