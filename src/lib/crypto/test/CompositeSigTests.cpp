@@ -32,7 +32,8 @@ static std::vector<unsigned long> allSigSets()
 {
 	std::vector<unsigned long> sets;
 	for (unsigned long i = CKP_COMP_SIG_MLDSA44_RSA2048_PSS_SHA256; i <= CKP_COMP_SIG_MLDSA87_ECDSA_P521_SHA512; i++)
-		sets.push_back(i);
+		if (Composite::supportedSig(i))
+			sets.push_back(i);
 	return sets;
 }
 
@@ -232,18 +233,22 @@ void CompositeSigTests::testSigSerialisation()
 {
 	const ByteString message = bytesOf("serialisation");
 
+	// An EC key when the backend has ECC, an RSA key otherwise
+	const unsigned long parameterSet = Composite::supportedSig(CKP_COMP_SIG_MLDSA65_ECDSA_P256_SHA512) ?
+		CKP_COMP_SIG_MLDSA65_ECDSA_P256_SHA512 : CKP_COMP_SIG_MLDSA65_RSA3072_PSS_SHA512;
+
 	CompositeParameters p;
 	p.setKeyType(CKK_COMP_SIG);
-	p.setParameterSet(CKP_COMP_SIG_MLDSA65_ECDSA_P256_SHA512);
+	p.setParameterSet(parameterSet);
 	ByteString serialisedParams = p.serialise();
 	AsymmetricParameters* dParams = NULL;
 	CPPUNIT_ASSERT(composite->reconstructParameters(&dParams, serialisedParams));
 	CPPUNIT_ASSERT(dParams->areOfType(CompositeParameters::type));
 	CPPUNIT_ASSERT(static_cast<CompositeParameters*>(dParams)->getKeyType() == (unsigned long)CKK_COMP_SIG);
-	CPPUNIT_ASSERT(static_cast<CompositeParameters*>(dParams)->getParameterSet() == (unsigned long)CKP_COMP_SIG_MLDSA65_ECDSA_P256_SHA512);
+	CPPUNIT_ASSERT(static_cast<CompositeParameters*>(dParams)->getParameterSet() == parameterSet);
 	composite->recycleParameters(dParams);
 
-	AsymmetricKeyPair* kp = generate(composite, CKK_COMP_SIG, CKP_COMP_SIG_MLDSA65_ECDSA_P256_SHA512);
+	AsymmetricKeyPair* kp = generate(composite, CKK_COMP_SIG, parameterSet);
 	ByteString serialisedKP = kp->serialise();
 	AsymmetricKeyPair* dKP = NULL;
 	CPPUNIT_ASSERT(composite->reconstructKeyPair(&dKP, serialisedKP));
@@ -277,6 +282,7 @@ void CompositeSigTests::testSigKnownAnswers()
 
 	for (const CompositeSigKAT& kat : compositeSigKATs)
 	{
+		if (!Composite::supportedSig(kat.parameterSet)) continue;
 		CompositePublicKey pub;
 		pub.setKeyType(CKK_COMP_SIG);
 		pub.setParameterSet(kat.parameterSet);
@@ -308,6 +314,7 @@ void CompositeSigTests::testPublicKeyInfo()
 {
 	for (const CompositeSigKAT& kat : compositeSigKATs)
 	{
+		if (!Composite::supportedSig(kat.parameterSet)) continue;
 		bool found = false;
 		for (const CompositeSigSpkiKAT& spki : compositeSigSpkiKATs)
 		{
@@ -324,12 +331,38 @@ void CompositeSigTests::testPublicKeyInfo()
 	CPPUNIT_ASSERT(Composite::publicKeyInfo(CKK_ML_DSA, CKP_COMP_SIG_MLDSA44_ED25519_SHA512, bytesOf("x")).size() == 0);
 }
 
+// Parameter sets whose traditional algorithm is not compiled in are refused
+void CompositeSigTests::testUnsupportedParameterSets()
+{
+	for (unsigned long parameterSet = CKP_COMP_SIG_MLDSA44_RSA2048_PSS_SHA256; parameterSet <= CKP_COMP_SIG_MLDSA87_ECDSA_P521_SHA512; parameterSet++)
+	{
+		if (Composite::supportedSig(parameterSet))
+			continue;
+
+		CPPUNIT_ASSERT(Composite::findSig(parameterSet) == NULL);
+		CompositeParameters p;
+		p.setKeyType(CKK_COMP_SIG);
+		p.setParameterSet(parameterSet);
+		AsymmetricKeyPair* kp = NULL;
+		CPPUNIT_ASSERT(!composite->generateKeyPair(&kp, &p));
+		CPPUNIT_ASSERT(Composite::publicKeyInfo(CKK_COMP_SIG, parameterSet, bytesOf("x")).size() == 0);
+	}
+
+	// RSA sets are always available
+	CPPUNIT_ASSERT(Composite::findSig(CKP_COMP_SIG_MLDSA44_RSA2048_PSS_SHA256) != NULL);
+	CPPUNIT_ASSERT(Composite::findSig(CKP_COMP_SIG_MLDSA87_RSA4096_PSS_SHA512) != NULL);
+
+	// Every set the build supports is in the table
+	for (unsigned long parameterSet : allSigSets())
+		CPPUNIT_ASSERT(Composite::findSig(parameterSet) != NULL);
+}
+
 // KEM operations are refused for signature keys and the wrong mechanism for signing
 void CompositeSigTests::testKeyTypeIsEnforced()
 {
 	const ByteString message = bytesOf("message");
 
-	AsymmetricKeyPair* sigKP = generate(composite, CKK_COMP_SIG, CKP_COMP_SIG_MLDSA44_ED25519_SHA512);
+	AsymmetricKeyPair* sigKP = generate(composite, CKK_COMP_SIG, CKP_COMP_SIG_MLDSA44_RSA2048_PSS_SHA256);
 
 	ByteString out;
 	SymmetricKey* secret = NULL;

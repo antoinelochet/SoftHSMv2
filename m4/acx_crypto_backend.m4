@@ -90,6 +90,10 @@ AC_DEFUN([ACX_CRYPTO_BACKEND],[
 
 	AC_MSG_CHECKING(for crypto backend)
 
+	# Not provided by the Botan backend yet
+    	enable_x25519="no"
+    	enable_x448="no"
+
 	# openssl takes the implementation that fits the library, a suffix
 	# selects one of them
 	crypto_openssl_api="yes"
@@ -171,6 +175,12 @@ AC_DEFUN([ACX_CRYPTO_BACKEND],[
 				enable_eddsa_context="${have_lib_openssl_eddsa_instances}"
 			fi
 		fi
+
+		# X25519 and X448 are only used by the composite KEM algorithms
+        		ACX_OPENSSL_X25519
+        		ACX_OPENSSL_X448
+        		enable_x25519="${have_lib_openssl_x25519_support}"
+        		enable_x448="${have_lib_openssl_x448_support}"
 
 		have_lib_openssl_mldsa_support="no"
 		case "${crypto_openssl_backend}-${enable_mldsa}" in
@@ -435,6 +445,32 @@ AC_DEFUN([ACX_CRYPTO_BACKEND],[
 	fi
 	AM_CONDITIONAL([WITH_ML_KEM], [test "x${enable_mlkem}" = "xyes"])
 
+	AC_MSG_CHECKING(for X25519 support)
+	if test "x${enable_x25519}" = "xyes"; then
+		AC_MSG_RESULT(yes)
+		AC_DEFINE_UNQUOTED(
+			[WITH_X25519],
+			[],
+			[Compile with X25519 support]
+		)
+	else
+		AC_MSG_RESULT(no)
+	fi
+	AM_CONDITIONAL([WITH_X25519], [test "x${enable_x25519}" = "xyes"])
+
+	AC_MSG_CHECKING(for X448 support)
+	if test "x${enable_x448}" = "xyes"; then
+		AC_MSG_RESULT(yes)
+		AC_DEFINE_UNQUOTED(
+			[WITH_X448],
+			[],
+			[Compile with X448 support]
+		)
+	else
+		AC_MSG_RESULT(no)
+	fi
+	AM_CONDITIONAL([WITH_X448], [test "x${enable_x448}" = "xyes"])
+
 	AC_MSG_CHECKING(for SHA3 support)
 	if test "x${enable_sha3}" = "xyes"; then
 		AC_MSG_RESULT(yes)
@@ -448,9 +484,11 @@ AC_DEFUN([ACX_CRYPTO_BACKEND],[
 	fi
 	AM_CONDITIONAL([WITH_SHA3], [test "x${enable_sha3}" = "xyes"])
 
-	# Composite algorithms combine ML-DSA, ML-KEM, ECC and EdDSA of the crypto backend
+	# Composite algorithms combine ML-DSA or ML-KEM with a traditional algorithm.
+	# Parameter sets whose traditional algorithm is missing (ECC, EdDSA, ...) are
+	# left out at compile time, see CompositeParameters.h
 	AC_MSG_CHECKING(for composite algorithm support)
-	if test "x${enable_mldsa}" = "xyes" -a "x${enable_mlkem}" = "xyes" -a "x${enable_ecc}" = "xyes" -a "x${enable_eddsa}" = "xyes"; then
+	if test "x${enable_mldsa}" = "xyes" -a "x${enable_mlkem}" = "xyes"; then
 		enable_composite="yes"
 		AC_MSG_RESULT(yes)
 		AC_DEFINE_UNQUOTED(

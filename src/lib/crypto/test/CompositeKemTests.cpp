@@ -31,7 +31,8 @@ static std::vector<unsigned long> allKemSets()
 {
 	std::vector<unsigned long> sets;
 	for (unsigned long i = CKP_COMP_KEM_MLKEM768_RSA2048; i <= CKP_COMP_KEM_MLKEM1024_ECDH_P521; i++)
-		sets.push_back(i);
+		if (Composite::supportedKem(i))
+			sets.push_back(i);
 	return sets;
 }
 
@@ -153,6 +154,7 @@ void CompositeKemTests::testKemKnownAnswers()
 {
 	for (const CompositeKemKAT& kat : compositeKemKATs)
 	{
+		if (!Composite::supportedKem(kat.parameterSet)) continue;
 		CompositePublicKey pub;
 		pub.setKeyType(CKK_COMP_KEM);
 		pub.setParameterSet(kat.parameterSet);
@@ -186,6 +188,7 @@ void CompositeKemTests::testPublicKeyInfo()
 {
 	for (const CompositeKemKAT& kat : compositeKemKATs)
 	{
+		if (!Composite::supportedKem(kat.parameterSet)) continue;
 		bool found = false;
 		for (const CompositeKemSpkiKAT& spki : compositeKemSpkiKATs)
 		{
@@ -202,12 +205,38 @@ void CompositeKemTests::testPublicKeyInfo()
 	CPPUNIT_ASSERT(Composite::publicKeyInfo(CKK_ML_KEM, CKP_COMP_KEM_MLKEM768_X25519, bytesOf("x")).size() == 0);
 }
 
+// Parameter sets whose traditional algorithm is not compiled in are refused
+void CompositeKemTests::testUnsupportedParameterSets()
+{
+	for (unsigned long parameterSet = CKP_COMP_KEM_MLKEM768_RSA2048; parameterSet <= CKP_COMP_KEM_MLKEM1024_ECDH_P521; parameterSet++)
+	{
+		if (Composite::supportedKem(parameterSet))
+			continue;
+
+		CPPUNIT_ASSERT(Composite::findKem(parameterSet) == NULL);
+		CompositeParameters p;
+		p.setKeyType(CKK_COMP_KEM);
+		p.setParameterSet(parameterSet);
+		AsymmetricKeyPair* kp = NULL;
+		CPPUNIT_ASSERT(!composite->generateKeyPair(&kp, &p));
+		CPPUNIT_ASSERT(Composite::publicKeyInfo(CKK_COMP_KEM, parameterSet, bytesOf("x")).size() == 0);
+	}
+
+	// RSA sets are always available
+	CPPUNIT_ASSERT(Composite::findKem(CKP_COMP_KEM_MLKEM768_RSA2048) != NULL);
+	CPPUNIT_ASSERT(Composite::findKem(CKP_COMP_KEM_MLKEM1024_RSA3072) != NULL);
+
+	// Every set the build supports is in the table
+	for (unsigned long parameterSet : allKemSets())
+		CPPUNIT_ASSERT(Composite::findKem(parameterSet) != NULL);
+}
+
 // Signature operations are refused for KEM keys and the wrong mechanism for encapsulation
 void CompositeKemTests::testKeyTypeIsEnforced()
 {
 	const ByteString message = bytesOf("message");
 
-	AsymmetricKeyPair* kemKP = generate(composite, CKK_COMP_KEM, CKP_COMP_KEM_MLKEM768_X25519);
+	AsymmetricKeyPair* kemKP = generate(composite, CKK_COMP_KEM, CKP_COMP_KEM_MLKEM768_RSA2048);
 
 	ByteString out;
 	SymmetricKey* secret = NULL;

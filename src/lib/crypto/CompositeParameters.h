@@ -17,6 +17,8 @@
 
 #ifdef WITH_COMPOSITE
 
+#include "CompositeSupport.h"
+
 #include <stddef.h>
 #include "ByteString.h"
 #include "AsymmetricParameters.h"
