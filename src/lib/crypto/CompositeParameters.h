@@ -15,9 +15,7 @@
 
 #include "config.h"
 
-// Composite algorithms are built from OpenSSL ML-DSA, ML-KEM, ECC and EdDSA
-#if defined(WITH_OPENSSL) && defined(WITH_ML_DSA) && defined(WITH_ML_KEM) && defined(WITH_ECC) && defined(WITH_EDDSA)
-#define WITH_COMPOSITE
+#ifdef WITH_COMPOSITE
 
 #include <stddef.h>
 #include "ByteString.h"
@@ -120,5 +118,5 @@ private:
 	unsigned long parameterSet;
 };
 
-#endif // composite prerequisites
+#endif // WITH_COMPOSITE
 #endif // !_SOFTHSM_V2_COMPOSITEPARAMETERS_H
