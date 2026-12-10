@@ -111,13 +111,6 @@ namespace
 		return nid;
 	}
 
-	size_t ecScalarLength(const char* curve)
-	{
-		if (strstr(curve, "256") != NULL) return 32;
-		if (strstr(curve, "384") != NULL) return 48;
-		return 66;
-	}
-
 	// Generate a traditional key pair in the encodings required by the composite specifications
 	void derLength(ByteString& out, size_t len)
 	{
@@ -148,13 +141,13 @@ namespace
 	}
 
 	// ECPrivateKey (RFC 5915) with the named curve and without the public key
-	bool encodeECPrivateKey(EVP_PKEY* pkey, const char* curve, ByteString& out)
+	bool encodeECPrivateKey(EVP_PKEY* pkey, const Curve* curve, ByteString& out)
 	{
 		BIGNUM* d = NULL;
 		if (!EVP_PKEY_get_bn_param(pkey, OSSL_PKEY_PARAM_PRIV_KEY, &d))
 			return false;
 
-		size_t n = ecScalarLength(curve);
+		size_t n = curve->fieldLength;
 		ByteString scalar;
 		scalar.resize(n);
 		int written = BN_bn2binpad(d, scalar.byte_str(), (int)n);
@@ -162,7 +155,7 @@ namespace
 		if (written != (int)n)
 			return false;
 
-		ASN1_OBJECT* obj = OBJ_nid2obj(curveNid(curve));
+		ASN1_OBJECT* obj = OBJ_nid2obj(curveNid(curve->name));
 		if (obj == NULL)
 			return false;
 		int oidLen = i2d_ASN1_OBJECT(obj, NULL);
@@ -208,8 +201,57 @@ namespace
 		return EVP_PKEY_get_raw_public_key(pkey, out.byte_str(), &len) != 0;
 	}
 
+	// Private key in the encoding of the composite specifications: RSAPrivateKey
+	// version 0, ECPrivateKey without the public key, raw Ed25519, Ed448, X25519, X448
+	bool encodePrivateKey(EVP_PKEY* pkey, Trad trad, const Curve* curve, ByteString& out)
+	{
+		if (isRSA(trad))
+		{
+			int len = i2d_PrivateKey(pkey, NULL);
+			if (len <= 0) return false;
+			out.resize(len);
+			unsigned char* p = out.byte_str();
+			return i2d_PrivateKey(pkey, &p) == len;
+		}
+		if (isEC(trad))
+			return encodeECPrivateKey(pkey, curve, out);
+
+		size_t len = 0;
+		if (!EVP_PKEY_get_raw_private_key(pkey, NULL, &len) || len == 0)
+			return false;
+		out.resize(len);
+		return EVP_PKEY_get_raw_private_key(pkey, out.byte_str(), &len) != 0;
+	}
+
+	// RFC 10073 allows to support only the RSA public exponent 65537
+	bool hasExponent65537(EVP_PKEY* pkey)
+	{
+		BIGNUM* e = NULL;
+		if (!EVP_PKEY_get_bn_param(pkey, OSSL_PKEY_PARAM_RSA_E, &e))
+			return false;
+		bool ok = BN_is_word(e, 65537) != 0;
+		BN_free(e);
+		return ok;
+	}
+
+	// A composite RSA private key has two primes (RSAPrivateKey version 0) and
+	// consistent components: n = pq, d, and the CRT values
+	bool isConsistentRsaPrivateKey(EVP_PKEY* pkey)
+	{
+		ERR_set_mark();
+		BIGNUM* factor3 = NULL;
+		bool multiPrime = EVP_PKEY_get_bn_param(pkey, OSSL_PKEY_PARAM_RSA_FACTOR3, &factor3) != 0;
+		BN_free(factor3);
+		ERR_pop_to_mark();
+		if (multiPrime)
+			return false;
+
+		PCtx ctx(EVP_PKEY_CTX_new_from_pkey(NULL, pkey, NULL));
+		return ctx.get() != NULL && EVP_PKEY_pairwise_check(ctx.get()) == 1;
+	}
+
 	// Key pair generation of the traditional component
-	bool tradKeyGen(Trad trad, unsigned rsaBits, const char* curve, ByteString& pub, ByteString& priv)
+	bool tradKeyGen(Trad trad, unsigned rsaBits, const Curve* curve, ByteString& pub, ByteString& priv)
 	{
 		EVP_PKEY* raw = NULL;
 		switch (trad)
@@ -221,7 +263,7 @@ namespace
 				break;
 			case ECDSA:
 			case ECDH:
-				raw = EVP_PKEY_Q_keygen(NULL, NULL, "EC", curve);
+				raw = EVP_PKEY_Q_keygen(NULL, NULL, "EC", curve->name);
 				break;
 			case ED25519:
 				raw = EVP_PKEY_Q_keygen(NULL, NULL, "ED25519");
@@ -243,30 +285,11 @@ namespace
 			return false;
 		}
 
-		if (!encodePublicKey(pkey.get(), trad, pub))
-			return false;
-
-		if (isRSA(trad))
-		{
-			// RSAPrivateKey version 0
-			int len = i2d_PrivateKey(pkey.get(), NULL);
-			if (len <= 0) return false;
-			priv.resize(len);
-			unsigned char* p = priv.byte_str();
-			return i2d_PrivateKey(pkey.get(), &p) == len;
-		}
-		if (isEC(trad))
-			return encodeECPrivateKey(pkey.get(), curve, priv);
-
-		size_t len = 0;
-		if (!EVP_PKEY_get_raw_private_key(pkey.get(), NULL, &len) || len == 0)
-			return false;
-		priv.resize(len);
-		return EVP_PKEY_get_raw_private_key(pkey.get(), priv.byte_str(), &len) != 0;
+		return encodePublicKey(pkey.get(), trad, pub) && encodePrivateKey(pkey.get(), trad, curve, priv);
 	}
 
 	// Load the traditional private key. The caller owns the result.
-	EVP_PKEY* tradLoadPrivate(Trad trad, unsigned rsaBits, const char* curve, const ByteString& value)
+	EVP_PKEY* tradLoadPrivate(Trad trad, unsigned rsaBits, const Curve* curve, const ByteString& value)
 	{
 		const unsigned char* p = value.const_byte_str();
 		EVP_PKEY* pkey = NULL;
@@ -279,7 +302,7 @@ namespace
 				EVP_PKEY_free(pkey);
 				return NULL;
 			}
-			if (isRSA(trad) && EVP_PKEY_get_bits(pkey) != (int)rsaBits)
+			if (isRSA(trad) && (EVP_PKEY_get_bits(pkey) != (int)rsaBits || !hasExponent65537(pkey)))
 			{
 				EVP_PKEY_free(pkey);
 				return NULL;
@@ -288,7 +311,7 @@ namespace
 			{
 				char name[80];
 				size_t nameLen = 0;
-				if (!EVP_PKEY_get_group_name(pkey, name, sizeof(name), &nameLen) || curveNid(name) != curveNid(curve))
+				if (!EVP_PKEY_get_group_name(pkey, name, sizeof(name), &nameLen) || curveNid(name) != curveNid(curve->name))
 				{
 					EVP_PKEY_free(pkey);
 					return NULL;
@@ -301,7 +324,7 @@ namespace
 	}
 
 	// Load the traditional public key. The caller owns the result.
-	EVP_PKEY* tradLoadPublic(Trad trad, unsigned rsaBits, const char* curve, const ByteString& value)
+	EVP_PKEY* tradLoadPublic(Trad trad, unsigned rsaBits, const Curve* curve, const ByteString& value)
 	{
 		if (value.size() == 0) return NULL;
 
@@ -309,7 +332,8 @@ namespace
 		{
 			const unsigned char* p = value.const_byte_str();
 			EVP_PKEY* pkey = d2i_PublicKey(EVP_PKEY_RSA, NULL, &p, (long)value.size());
-			if (pkey == NULL || p != value.const_byte_str() + value.size() || EVP_PKEY_get_bits(pkey) != (int)rsaBits)
+			if (pkey == NULL || p != value.const_byte_str() + value.size() ||
+			    EVP_PKEY_get_bits(pkey) != (int)rsaBits || !hasExponent65537(pkey))
 			{
 				EVP_PKEY_free(pkey);
 				return NULL;
@@ -323,7 +347,7 @@ namespace
 			if (value.const_byte_str()[0] != 0x04) return NULL;
 
 			OSSL_PARAM params[3];
-			params[0] = OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, (char*)curve, 0);
+			params[0] = OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, (char*)curve->name, 0);
 			params[1] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY, (void*)value.const_byte_str(), value.size());
 			params[2] = OSSL_PARAM_construct_end();
 
@@ -348,7 +372,7 @@ namespace
 			case RSA_PKCS15:
 				return set->rsaBits == 4096 ? EVP_sha384() : EVP_sha256();
 			case ECDSA:
-				switch (ecScalarLength(set->curve))
+				switch (set->curve->fieldLength)
 				{
 					case 32: return EVP_sha256();
 					case 48: return EVP_sha384();
@@ -726,6 +750,48 @@ namespace
 		CompositePublicKey* k = static_cast<CompositePublicKey*>(key);
 		return k->getKeyType() == CKK_COMP_KEM ? k : NULL;
 	}
+
+	// Components of a composite parameter set
+	struct Components
+	{
+		const char* mlName;		// OpenSSL name of the ML-DSA or ML-KEM component
+		size_t seedLength;		// Length of its seed in the private key
+		size_t mlPublicLength;		// Length of its public key in the public key
+		Trad trad;
+		unsigned rsaBits;
+		const Curve* curve;
+	};
+
+	bool getComponents(unsigned long keyType, unsigned long parameterSet, Components& out)
+	{
+		if (keyType == CKK_COMP_SIG)
+		{
+			const SigSet* set = findSig(parameterSet);
+			if (set == NULL) return false;
+			out.mlName = OSSL::mldsaParameterSet2Name(set->mldsaSet);
+			out.seedLength = MLDSA_SEED_LENGTH;
+			out.mlPublicLength = mldsaPublicKeyLength(set->mldsaSet);
+			out.trad = set->trad;
+			out.rsaBits = set->rsaBits;
+			out.curve = set->curve;
+		}
+		else if (keyType == CKK_COMP_KEM)
+		{
+			const KemSet* set = findKem(parameterSet);
+			if (set == NULL) return false;
+			out.mlName = OSSL::mlkemParameterSet2Name(set->mlkemSet);
+			out.seedLength = MLKEM_SEED_LENGTH;
+			out.mlPublicLength = mlkemPublicKeyLength(set->mlkemSet);
+			out.trad = set->trad;
+			out.rsaBits = set->rsaBits;
+			out.curve = set->curve;
+		}
+		else
+		{
+			return false;
+		}
+		return out.mlName != NULL;
+	}
 }
 
 /*****************************************************************************
@@ -751,6 +817,38 @@ void OSSLComposite::resetOperation()
 	context.wipe();
 	hedge = Hedge::HEDGE_PREFERRED;
 	prehashParameterSet = 0;
+}
+
+// The ML-DSA or ML-KEM public key must load (ML-KEM checks the encapsulation key)
+// and the traditional public key must be valid for the parameter set
+bool OSSLComposite::checkPublicKey(unsigned long keyType, unsigned long parameterSet, const ByteString& value)
+{
+	Components c;
+	if (!getComponents(keyType, parameterSet, c) || value.size() <= c.mlPublicLength)
+		return false;
+
+	PKey mlKey(mlKeyFromPublic(c.mlName, value.substr(0, c.mlPublicLength)));
+	PKey tradKey(tradLoadPublic(c.trad, c.rsaBits, c.curve, value.substr(c.mlPublicLength)));
+	return mlKey.get() != NULL && tradKey.get() != NULL;
+}
+
+// Any seed is valid. The traditional private key must be valid for the parameter
+// set and in the exact encoding of the composite specifications; an RSA key must
+// also have two primes and consistent components.
+bool OSSLComposite::checkPrivateKey(unsigned long keyType, unsigned long parameterSet, const ByteString& value)
+{
+	Components c;
+	if (!getComponents(keyType, parameterSet, c) || value.size() <= c.seedLength)
+		return false;
+
+	ByteString tradPrivate = value.substr(c.seedLength);
+	PKey tradKey(tradLoadPrivate(c.trad, c.rsaBits, c.curve, tradPrivate));
+	ByteString encoded;
+	bool valid = tradKey.get() != NULL && encodePrivateKey(tradKey.get(), c.trad, c.curve, encoded) && encoded == tradPrivate &&
+		(!isRSA(c.trad) || isConsistentRsaPrivateKey(tradKey.get()));
+	tradPrivate.wipe();
+	encoded.wipe();
+	return valid;
 }
 
 // Prepare a multi-part operation: parse the parameters and start PH(M)
@@ -988,7 +1086,7 @@ bool OSSLComposite::encapsulate(PublicKey* publicKey, ByteString& cipherText, Sy
 		// DHKEM: ephemeral key pair, the ciphertext is the ephemeral public key
 		EVP_PKEY* raw = NULL;
 		if (set->trad == ECDH)
-			raw = EVP_PKEY_Q_keygen(NULL, NULL, "EC", set->curve);
+			raw = EVP_PKEY_Q_keygen(NULL, NULL, "EC", set->curve->name);
 		else if (set->trad == X25519)
 			raw = EVP_PKEY_Q_keygen(NULL, NULL, "X25519");
 		else
@@ -1101,39 +1199,14 @@ bool OSSLComposite::generateKeyPair(AsymmetricKeyPair** ppKeyPair, AsymmetricPar
 
 	CompositeParameters* params = static_cast<CompositeParameters*>(parameters);
 	unsigned long keyType = params->getKeyType();
-
-	const char* componentName = NULL;
-	size_t seedLength = 0;
-	Trad trad = RSA_PSS;
-	unsigned rsaBits = 0;
-	const char* curve = NULL;
-	if (keyType == CKK_COMP_SIG)
-	{
-		const SigSet* set = findSig(params->getParameterSet());
-		if (set == NULL) return false;
-		componentName = OSSL::mldsaParameterSet2Name(set->mldsaSet);
-		seedLength = MLDSA_SEED_LENGTH;
-		trad = set->trad;
-		rsaBits = set->rsaBits;
-		curve = set->curve;
-	}
-	else if (keyType == CKK_COMP_KEM)
-	{
-		const KemSet* set = findKem(params->getParameterSet());
-		if (set == NULL) return false;
-		componentName = OSSL::mlkemParameterSet2Name(set->mlkemSet);
-		seedLength = MLKEM_SEED_LENGTH;
-		trad = set->trad;
-		rsaBits = set->rsaBits;
-		curve = set->curve;
-	}
-	if (componentName == NULL)
+	Components c;
+	if (!getComponents(keyType, params->getParameterSet(), c))
 		return false;
 
 	// Both component keys are freshly generated
 	ByteString seed, mlPublic, tradPublic, tradPrivate;
-	if (!mlKeyGen(componentName, seedLength, seed, mlPublic) ||
-	    !tradKeyGen(trad, rsaBits, curve, tradPublic, tradPrivate))
+	if (!mlKeyGen(c.mlName, c.seedLength, seed, mlPublic) ||
+	    !tradKeyGen(c.trad, c.rsaBits, c.curve, tradPublic, tradPrivate))
 		return false;
 
 	CompositeKeyPair* kp = new CompositeKeyPair();

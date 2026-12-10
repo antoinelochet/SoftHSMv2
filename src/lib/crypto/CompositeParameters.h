@@ -39,6 +39,13 @@ namespace Composite
 		X448
 	};
 
+	// Elliptic curve of an ECDSA or ECDH component
+	struct Curve
+	{
+		const char* name;		// Short curve name, as known by OpenSSL
+		size_t fieldLength;		// Size in bytes of a field element
+	};
+
 	// Composite signature parameter set
 	struct SigSet
 	{
@@ -47,7 +54,7 @@ namespace Composite
 		unsigned long mldsaSet;		// CKP_ML_DSA_*
 		Trad trad;
 		unsigned rsaBits;		// RSA modulus size, 0 if not RSA
-		const char* curve;		// OpenSSL short curve name, NULL if not ECDSA
+		const Curve* curve;		// NULL if not ECDSA
 		const char* prehash;		// "SHA256", "SHA512" or "SHAKE256"
 		size_t prehashLength;		// Length of PH(M) in bytes
 		unsigned oidArc;		// Last arc of the OID 1.3.6.1.5.5.7.6
@@ -61,8 +68,8 @@ namespace Composite
 		size_t labelLength;
 		unsigned long mlkemSet;		// CKP_ML_KEM_*
 		Trad trad;
-		unsigned rsaBits;
-		const char* curve;
+		unsigned rsaBits;		// RSA modulus size, 0 if not RSA
+		const Curve* curve;		// NULL if not ECDH
 		unsigned oidArc;		// Last arc of the OID 1.3.6.1.5.5.7.6
 	};
 
@@ -73,13 +80,12 @@ namespace Composite
 	// DER SubjectPublicKeyInfo for CKA_PUBLIC_KEY_INFO, empty if the parameter set is unsupported
 	ByteString publicKeyInfo(unsigned long keyType, unsigned long parameterSet, const ByteString& publicValue);
 
-	// Sizes in bytes
-	size_t sigPublicKeyLength(const SigSet* set);		// maximum
-	size_t sigPublicKeyMinLength(const SigSet* set);
+	// Sizes in bytes. RSA components use the public exponent 65537, so every
+	// composite public key has a fixed length.
+	size_t sigPublicKeyLength(const SigSet* set);
 	size_t sigMaxLength(const SigSet* set);			// maximum signature length
 	size_t sigMinLength(const SigSet* set);			// ML-DSA signature + one byte
 	size_t kemPublicKeyLength(const KemSet* set);
-	size_t kemPublicKeyMinLength(const KemSet* set);
 	size_t kemCipherTextLength(const KemSet* set);
 	size_t mldsaPublicKeyLength(unsigned long mldsaSet);
 	size_t mldsaSignatureLength(unsigned long mldsaSet);
