@@ -546,6 +546,14 @@ else()
     message(FATAL_ERROR "Crypto backend '${WITH_CRYPTO_BACKEND}' not supported. Use openssl or botan.")
 endif()
 
+# Composite algorithms combine ML-DSA, ML-KEM, ECC and EdDSA of the crypto backend
+if(WITH_ML_DSA AND WITH_ML_KEM AND WITH_ECC AND WITH_EDDSA)
+    set(WITH_COMPOSITE 1)
+    message(STATUS "Composite algorithms are enabled")
+else()
+    message(STATUS "Composite algorithms are disabled (need ML-DSA, ML-KEM, ECC and EdDSA)")
+endif()
+
 # Find SQLite3
 if(WITH_SQLITE3)
     include(FindSQLite3)

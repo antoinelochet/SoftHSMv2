@@ -160,6 +160,9 @@
 /* Compile with ML-KEM support */
 #cmakedefine WITH_ML_KEM @WITH_ML_KEM@
 
+/* Compile with composite algorithm support */
+#cmakedefine WITH_COMPOSITE @WITH_COMPOSITE@
+
 /* Compile with SHA3 support */
 #cmakedefine WITH_SHA3 @WITH_SHA3@
 

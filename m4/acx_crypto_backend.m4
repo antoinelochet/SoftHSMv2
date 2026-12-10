@@ -376,6 +376,22 @@ AC_DEFUN([ACX_CRYPTO_BACKEND],[
 	fi
 	AM_CONDITIONAL([WITH_SHA3], [test "x${enable_sha3}" = "xyes"])
 
+	# Composite algorithms combine ML-DSA, ML-KEM, ECC and EdDSA of the crypto backend
+	AC_MSG_CHECKING(for composite algorithm support)
+	if test "x${enable_mldsa}" = "xyes" -a "x${enable_mlkem}" = "xyes" -a "x${enable_ecc}" = "xyes" -a "x${enable_eddsa}" = "xyes"; then
+		enable_composite="yes"
+		AC_MSG_RESULT(yes)
+		AC_DEFINE_UNQUOTED(
+			[WITH_COMPOSITE],
+			[],
+			[Compile with composite algorithm support]
+		)
+	else
+		enable_composite="no"
+		AC_MSG_RESULT(no)
+	fi
+	AM_CONDITIONAL([WITH_COMPOSITE], [test "x${enable_composite}" = "xyes"])
+
 
 	AC_SUBST(CRYPTO_INCLUDES)
 	AC_SUBST(CRYPTO_LIBS)
