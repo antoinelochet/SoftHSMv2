@@ -16,14 +16,18 @@
 #include "config.h"
 #include "CompositeParameters.h"
 #ifdef WITH_COMPOSITE
-#include "AsymmetricAlgorithm.h"
+#include "CompositeAlgorithm.h"
 #include <openssl/evp.h>
 
-class OSSLComposite : public AsymmetricAlgorithm
+class OSSLComposite : public CompositeAlgorithm
 {
 public:
 	OSSLComposite();
 	virtual ~OSSLComposite();
+
+	// Validation of imported keys
+	virtual bool checkPublicKey(unsigned long keyType, unsigned long parameterSet, const ByteString& value);
+	virtual bool checkPrivateKey(unsigned long keyType, unsigned long parameterSet, const ByteString& value);
 
 	// Signing functions
 	virtual bool sign(PrivateKey* privateKey, const ByteString& dataToSign, ByteString& signature, const AsymMech::Type mechanism, const MechanismParam* mechanismParam = NULL);

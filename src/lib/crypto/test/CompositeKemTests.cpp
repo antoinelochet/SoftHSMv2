@@ -21,6 +21,7 @@
 #include "CompositeParameters.h"
 #ifdef WITH_COMPOSITE
 #include <openssl/evp.h>
+#include "CompositeAlgorithm.h"
 #include "CompositeKeyPair.h"
 #include "CompositeKemKAT.h"
 #include "CompositeTestUtil.h"
@@ -61,8 +62,7 @@ void CompositeKemTests::testKemRoundTrip()
 		AsymmetricKeyPair* kp = generate(composite, CKK_COMP_KEM, parameterSet);
 		CompositePublicKey* pub = pubOf(kp);
 		CPPUNIT_ASSERT(pub->getKeyType() == (unsigned long)CKK_COMP_KEM);
-		CPPUNIT_ASSERT(pub->getValue().size() >= Composite::kemPublicKeyMinLength(set));
-		CPPUNIT_ASSERT(pub->getValue().size() <= Composite::kemPublicKeyLength(set));
+		CPPUNIT_ASSERT(pub->getValue().size() == Composite::kemPublicKeyLength(set));
 		CPPUNIT_ASSERT(privOf(kp)->getValue().size() > Composite::MLKEM_SEED_LENGTH);
 
 		ByteString ct;
@@ -181,6 +181,45 @@ void CompositeKemTests::testKemKnownAnswers()
 		delete decapsulated;
 		delete encapsulated;
 	}
+}
+
+// Imported keys must hold valid components of the parameter set, in the exact encodings
+void CompositeKemTests::testKemKeyChecks()
+{
+	CompositeAlgorithm* checker = static_cast<CompositeAlgorithm*>(composite);
+
+	for (unsigned long parameterSet : allKemSets())
+	{
+		AsymmetricKeyPair* kp = generate(composite, CKK_COMP_KEM, parameterSet);
+		const ByteString ek = pubOf(kp)->getValue();
+		const ByteString dk = privOf(kp)->getValue();
+		CPPUNIT_ASSERT(checker->checkPublicKey(CKK_COMP_KEM, parameterSet, ek));
+		CPPUNIT_ASSERT(checker->checkPrivateKey(CKK_COMP_KEM, parameterSet, dk));
+
+		// Truncated or extended traditional keys, and a seed alone
+		CPPUNIT_ASSERT(!checker->checkPublicKey(CKK_COMP_KEM, parameterSet, ek.substr(0, ek.size() - 1)));
+		CPPUNIT_ASSERT(!checker->checkPrivateKey(CKK_COMP_KEM, parameterSet, dk.substr(0, dk.size() - 1)));
+		CPPUNIT_ASSERT(!checker->checkPrivateKey(CKK_COMP_KEM, parameterSet, dk + ByteString("00")));
+		CPPUNIT_ASSERT(!checker->checkPrivateKey(CKK_COMP_KEM, parameterSet, dk.substr(0, Composite::MLKEM_SEED_LENGTH)));
+
+		composite->recycleKeyPair(kp);
+	}
+
+	for (const CompositeKemKAT& kat : compositeKemKATs)
+	{
+		if (!Composite::supportedKem(kat.parameterSet)) continue;
+		CPPUNIT_ASSERT_MESSAGE(kat.name, checker->checkPublicKey(CKK_COMP_KEM, kat.parameterSet, fromBase64(kat.ek)));
+		CPPUNIT_ASSERT_MESSAGE(kat.name, checker->checkPrivateKey(CKK_COMP_KEM, kat.parameterSet, fromBase64(kat.dk)));
+	}
+
+	// An ML-KEM encapsulation key with a coefficient not below q = 3329 fails the
+	// modulus check: the first 12-bit coefficient is set to 0xfff
+	AsymmetricKeyPair* kp = generate(composite, CKK_COMP_KEM, CKP_COMP_KEM_MLKEM768_RSA2048);
+	ByteString ek = pubOf(kp)->getValue();
+	ek[0] = 0xff;
+	ek[1] |= 0x0f;
+	CPPUNIT_ASSERT(!checker->checkPublicKey(CKK_COMP_KEM, CKP_COMP_KEM_MLKEM768_RSA2048, ek));
+	composite->recycleKeyPair(kp);
 }
 
 // CKA_PUBLIC_KEY_INFO is the SubjectPublicKeyInfo of the published certificates

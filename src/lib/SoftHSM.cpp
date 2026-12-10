@@ -89,6 +89,7 @@
 #endif
 #include "CompositeParameters.h"
 #ifdef WITH_COMPOSITE
+#include "CompositeAlgorithm.h"
 #include "CompositeUtil.h"
 #endif
 #include "cryptoki.h"
@@ -15879,8 +15880,9 @@ CK_RV SoftHSM::deriveSymmetric
 }
 
 #ifdef WITH_COMPOSITE
-// Check the parameter set and value length of an imported composite key.
-// The traditional component has a variable length, so only a range is checked.
+// Check the parameter set and value of an imported composite key. The public key
+// has the fixed length of its parameter set, and the crypto backend checks that
+// both components of the public or private key are valid.
 static CK_RV checkCompositeKeyTemplate(CK_OBJECT_CLASS objClass, CK_KEY_TYPE keyType, CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount)
 {
 	CK_ULONG parameterSet = 0;
@@ -15902,49 +15904,34 @@ static CK_RV checkCompositeKeyTemplate(CK_OBJECT_CLASS objClass, CK_KEY_TYPE key
 	if (!hasParameterSet)
 		return CKR_OK;
 
-	size_t minLength = 0, maxLength = 0;
-	if (keyType == CKK_COMP_SIG)
-	{
-		const Composite::SigSet* set = Composite::findSig(parameterSet);
-		if (set != NULL)
-		{
-			if (objClass == CKO_PUBLIC_KEY)
-			{
-				minLength = Composite::sigPublicKeyMinLength(set);
-				maxLength = Composite::sigPublicKeyLength(set);
-			}
-			else
-			{
-				minLength = Composite::MLDSA_SEED_LENGTH + 1;
-				maxLength = (size_t)-1;
-			}
-		}
-	}
-	else
-	{
-		const Composite::KemSet* set = Composite::findKem(parameterSet);
-		if (set != NULL)
-		{
-			if (objClass == CKO_PUBLIC_KEY)
-			{
-				minLength = Composite::kemPublicKeyMinLength(set);
-				maxLength = Composite::kemPublicKeyLength(set);
-			}
-			else
-			{
-				minLength = Composite::MLKEM_SEED_LENGTH + 1;
-				maxLength = (size_t)-1;
-			}
-		}
-	}
-	if (maxLength == 0)
+	size_t publicLength = keyType == CKK_COMP_SIG ?
+		Composite::sigPublicKeyLength(Composite::findSig(parameterSet)) :
+		Composite::kemPublicKeyLength(Composite::findKem(parameterSet));
+	if (publicLength == 0)
 	{
 		INFO_MSG("Unsupported parameter set: %lu", (unsigned long)parameterSet);
 		return CKR_ATTRIBUTE_VALUE_INVALID;
 	}
-	if (value != NULL && (value->pValue == NULL || value->ulValueLen < minLength || value->ulValueLen > maxLength))
+	if (value == NULL)
+		return CKR_OK;
+	if (value->pValue == NULL || (objClass == CKO_PUBLIC_KEY && value->ulValueLen != publicLength))
 	{
 		INFO_MSG("CKA_VALUE does not match the length of the parameter set");
+		return CKR_ATTRIBUTE_VALUE_INVALID;
+	}
+
+	CompositeAlgorithm* composite = static_cast<CompositeAlgorithm*>(CryptoFactory::i()->getAsymmetricAlgorithm(AsymAlgo::COMPOSITE));
+	if (composite == NULL)
+		return CKR_GENERAL_ERROR;
+	ByteString keyValue((const unsigned char*)value->pValue, value->ulValueLen);
+	bool valid = objClass == CKO_PUBLIC_KEY ?
+		composite->checkPublicKey(keyType, parameterSet, keyValue) :
+		composite->checkPrivateKey(keyType, parameterSet, keyValue);
+	keyValue.wipe();
+	CryptoFactory::i()->recycleAsymmetricAlgorithm(composite);
+	if (!valid)
+	{
+		INFO_MSG("CKA_VALUE is not a valid composite key of the parameter set");
 		return CKR_ATTRIBUTE_VALUE_INVALID;
 	}
 

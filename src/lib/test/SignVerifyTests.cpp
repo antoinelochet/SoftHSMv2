@@ -3358,7 +3358,7 @@ void SignVerifyTests::testCompositeImportLengths()
 	CK_ULONG unknownSet = 0x7fff;
 	CK_BBOOL bTrue = CK_TRUE;
 	CK_BBOOL bFalse = CK_FALSE;
-	CK_BYTE value[64] = { 0 };
+	CK_BYTE value[65] = { 0 };
 	CK_OBJECT_HANDLE hKey = CK_INVALID_HANDLE;
 
 	// ML-DSA-44 public key (1312) plus an Ed25519 public key (32)
@@ -3383,7 +3383,7 @@ void SignVerifyTests::testCompositeImportLengths()
 	publicKey[2].pValue = &unknownSet;
 	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_ATTRIBUTE_VALUE_INVALID), CRYPTOKI_F_PTR( C_CreateObject(hSession, publicKey, 7, &hKey) ));
 
-	// The private key is the ML-DSA seed followed by the traditional private key
+	// The private key is the ML-DSA seed followed by the raw 32 byte Ed25519 private key
 	CK_ATTRIBUTE privateKey[] = {
 		{ CKA_CLASS, &privateClass, sizeof(privateClass) },
 		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
@@ -3397,6 +3397,10 @@ void SignVerifyTests::testCompositeImportLengths()
 	privateKey[3].ulValueLen = 64;
 	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CreateObject(hSession, privateKey, 7, &hKey) ));
 	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_DestroyObject(hSession, hKey) ));
+	privateKey[3].ulValueLen = 63;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_ATTRIBUTE_VALUE_INVALID), CRYPTOKI_F_PTR( C_CreateObject(hSession, privateKey, 7, &hKey) ));
+	privateKey[3].ulValueLen = 65;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_ATTRIBUTE_VALUE_INVALID), CRYPTOKI_F_PTR( C_CreateObject(hSession, privateKey, 7, &hKey) ));
 
 	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CloseSession(hSession) ));
 }

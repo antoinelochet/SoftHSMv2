@@ -20,7 +20,10 @@
 #include "AsymmetricKeyPair.h"
 #include "CompositeParameters.h"
 #ifdef WITH_COMPOSITE
+#include <openssl/bn.h>
 #include <openssl/evp.h>
+#include <openssl/rsa.h>
+#include "CompositeAlgorithm.h"
 #include "CompositeKeyPair.h"
 #include "MLDSAMechanismParam.h"
 #include "CompositeSigKAT.h"
@@ -93,9 +96,8 @@ void CompositeSigTests::testSigKeyGeneration()
 		CPPUNIT_ASSERT(priv->getParameterSet() == parameterSet);
 		CPPUNIT_ASSERT(pub->getKeyType() == (unsigned long)CKK_COMP_SIG);
 
-		// mldsaPK || tradPK, the RSA modulus may lose leading zero bytes
-		CPPUNIT_ASSERT(pub->getValue().size() >= Composite::sigPublicKeyMinLength(set));
-		CPPUNIT_ASSERT(pub->getValue().size() <= Composite::sigPublicKeyLength(set));
+		// mldsaPK || tradPK
+		CPPUNIT_ASSERT(pub->getValue().size() == Composite::sigPublicKeyLength(set));
 
 		// mldsaSeed || tradSK
 		CPPUNIT_ASSERT(priv->getValue().size() > Composite::MLDSA_SEED_LENGTH);
@@ -307,6 +309,88 @@ void CompositeSigTests::testSigKnownAnswers()
 		CPPUNIT_ASSERT_MESSAGE(kat.name, composite->sign(&priv, message, sig, AsymMech::COMP_SIG, &withCtx));
 		CPPUNIT_ASSERT_MESSAGE(kat.name, composite->verify(&pub, message, sig, AsymMech::COMP_SIG, &withCtx));
 	}
+}
+
+// RSA-2048 key as RSAPublicKey and RSAPrivateKey (version 1 when it has more than two primes)
+static void rsaKey(unsigned long exponent, int primes, ByteString& pub, ByteString& priv)
+{
+	EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_from_name(NULL, "RSA", NULL);
+	BIGNUM* e = BN_new();
+	EVP_PKEY* pkey = NULL;
+	CPPUNIT_ASSERT(ctx != NULL && e != NULL && BN_set_word(e, exponent) == 1);
+	CPPUNIT_ASSERT(EVP_PKEY_keygen_init(ctx) == 1);
+	CPPUNIT_ASSERT(EVP_PKEY_CTX_set_rsa_keygen_bits(ctx, 2048) == 1);
+	CPPUNIT_ASSERT(EVP_PKEY_CTX_set1_rsa_keygen_pubexp(ctx, e) == 1);
+	CPPUNIT_ASSERT(EVP_PKEY_CTX_set_rsa_keygen_primes(ctx, primes) == 1);
+	CPPUNIT_ASSERT(EVP_PKEY_keygen(ctx, &pkey) == 1);
+
+	pub.resize(i2d_PublicKey(pkey, NULL));
+	unsigned char* p = pub.byte_str();
+	CPPUNIT_ASSERT(i2d_PublicKey(pkey, &p) == (int)pub.size());
+	priv.resize(i2d_PrivateKey(pkey, NULL));
+	p = priv.byte_str();
+	CPPUNIT_ASSERT(i2d_PrivateKey(pkey, &p) == (int)priv.size());
+
+	EVP_PKEY_free(pkey);
+	BN_free(e);
+	EVP_PKEY_CTX_free(ctx);
+}
+
+// Imported keys must hold valid components of the parameter set, in the exact encodings
+void CompositeSigTests::testSigKeyChecks()
+{
+	CompositeAlgorithm* checker = static_cast<CompositeAlgorithm*>(composite);
+
+	for (unsigned long parameterSet : allSigSets())
+	{
+		AsymmetricKeyPair* kp = generate(composite, CKK_COMP_SIG, parameterSet);
+		const ByteString pk = pubOf(kp)->getValue();
+		const ByteString sk = privOf(kp)->getValue();
+		CPPUNIT_ASSERT(checker->checkPublicKey(CKK_COMP_SIG, parameterSet, pk));
+		CPPUNIT_ASSERT(checker->checkPrivateKey(CKK_COMP_SIG, parameterSet, sk));
+
+		// Truncated or extended traditional keys, and a seed alone
+		CPPUNIT_ASSERT(!checker->checkPublicKey(CKK_COMP_SIG, parameterSet, pk.substr(0, pk.size() - 1)));
+		CPPUNIT_ASSERT(!checker->checkPrivateKey(CKK_COMP_SIG, parameterSet, sk.substr(0, sk.size() - 1)));
+		CPPUNIT_ASSERT(!checker->checkPrivateKey(CKK_COMP_SIG, parameterSet, sk + ByteString("00")));
+		CPPUNIT_ASSERT(!checker->checkPrivateKey(CKK_COMP_SIG, parameterSet, sk.substr(0, Composite::MLDSA_SEED_LENGTH)));
+
+		composite->recycleKeyPair(kp);
+	}
+
+	for (const CompositeSigKAT& kat : compositeSigKATs)
+	{
+		if (!Composite::supportedSig(kat.parameterSet)) continue;
+		CPPUNIT_ASSERT_MESSAGE(kat.name, checker->checkPublicKey(CKK_COMP_SIG, kat.parameterSet, fromBase64(kat.pk)));
+		CPPUNIT_ASSERT_MESSAGE(kat.name, checker->checkPrivateKey(CKK_COMP_SIG, kat.parameterSet, fromBase64(kat.sk)));
+	}
+
+	// EC keys on another curve, also of the same size, and a point off the curve
+	if (Composite::supportedSig(CKP_COMP_SIG_MLDSA65_ECDSA_P384_SHA512))
+	{
+		AsymmetricKeyPair* kp = generate(composite, CKK_COMP_SIG, CKP_COMP_SIG_MLDSA65_ECDSA_P384_SHA512);
+		const ByteString& sk = privOf(kp)->getValue();
+		CPPUNIT_ASSERT(!checker->checkPrivateKey(CKK_COMP_SIG, CKP_COMP_SIG_MLDSA65_ECDSA_P256_SHA512, sk));
+		CPPUNIT_ASSERT(!checker->checkPrivateKey(CKK_COMP_SIG, CKP_COMP_SIG_MLDSA87_ECDSA_BRAINPOOLP384R1_SHA512, sk));
+		CPPUNIT_ASSERT(!checker->checkPublicKey(CKK_COMP_SIG, CKP_COMP_SIG_MLDSA65_ECDSA_P384_SHA512, flipLastBit(pubOf(kp)->getValue())));
+		composite->recycleKeyPair(kp);
+	}
+
+	// RSA keys with another public exponent than 65537, with more than two
+	// primes, or with a corrupted CRT coefficient of the same length
+	AsymmetricKeyPair* kp = generate(composite, CKK_COMP_SIG, CKP_COMP_SIG_MLDSA44_RSA2048_PSS_SHA256);
+	ByteString mldsaPub = pubOf(kp)->getValue().substr(0, Composite::mldsaPublicKeyLength(CKP_ML_DSA_44));
+	ByteString seed = privOf(kp)->getValue().substr(0, Composite::MLDSA_SEED_LENGTH);
+	ByteString rsaPub, rsaPriv;
+	rsaKey(3, 2, rsaPub, rsaPriv);
+	CPPUNIT_ASSERT(!checker->checkPublicKey(CKK_COMP_SIG, CKP_COMP_SIG_MLDSA44_RSA2048_PSS_SHA256, mldsaPub + rsaPub));
+	CPPUNIT_ASSERT(!checker->checkPrivateKey(CKK_COMP_SIG, CKP_COMP_SIG_MLDSA44_RSA2048_PSS_SHA256, seed + rsaPriv));
+	rsaKey(65537, 3, rsaPub, rsaPriv);
+	CPPUNIT_ASSERT(checker->checkPublicKey(CKK_COMP_SIG, CKP_COMP_SIG_MLDSA44_RSA2048_PSS_SHA256, mldsaPub + rsaPub));
+	CPPUNIT_ASSERT(!checker->checkPrivateKey(CKK_COMP_SIG, CKP_COMP_SIG_MLDSA44_RSA2048_PSS_SHA256, seed + rsaPriv));
+	// The last byte of the RSAPrivateKey is the last byte of the CRT coefficient qInv
+	CPPUNIT_ASSERT(!checker->checkPrivateKey(CKK_COMP_SIG, CKP_COMP_SIG_MLDSA44_RSA2048_PSS_SHA256, flipLastBit(privOf(kp)->getValue())));
+	composite->recycleKeyPair(kp);
 }
 
 // CKA_PUBLIC_KEY_INFO is the SubjectPublicKeyInfo of the published certificates
