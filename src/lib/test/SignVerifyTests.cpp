@@ -44,6 +44,7 @@
 #include <string.h>
 #include "SignVerifyTests.h"
 #ifdef P11_TEST_COMPOSITE
+#include "../crypto/CompositeSupport.h"
 #include "../crypto/test/CompositeSigKAT.h"
 #endif
 #if defined(WITH_SLH_DSA) && !defined(P11_SHARED_LIBRARY)
@@ -3093,6 +3094,9 @@ CK_SESSION_HANDLE SignVerifyTests::openCompositeSession()
 /** Sign and verify one-shot and multipart, with and without a context, and query the signature size. */
 void SignVerifyTests::testCompositeSignVerify(CK_ULONG parameterSet)
 {
+	// The traditional algorithm of this parameter set is not compiled in
+	if (!Composite::supportedSig(parameterSet)) return;
+
 	CK_SESSION_HANDLE hSession = openCompositeSession();
 	CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE;
 	CK_OBJECT_HANDLE hPrk = CK_INVALID_HANDLE;
@@ -3156,6 +3160,9 @@ void SignVerifyTests::testCompositeSignVerify(CK_ULONG parameterSet)
 /** Composite keys can be private and persistent. */
 void SignVerifyTests::testCompositeTokenKeys()
 {
+	// The traditional algorithm of this parameter set is not compiled in
+	if (!Composite::supportedSig(CKP_COMP_SIG_MLDSA65_ECDSA_P256_SHA512)) return;
+
 	CK_SESSION_HANDLE hSession = openCompositeSession();
 	CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE;
 	CK_OBJECT_HANDLE hPrk = CK_INVALID_HANDLE;
@@ -3204,6 +3211,9 @@ void SignVerifyTests::testCompositeTokenKeys()
 /** CKM_COMP_SIG_EXTERNAL_HASH signs PH(M); the result verifies as a CKM_COMP_SIG signature of M. */
 void SignVerifyTests::testCompositeExternalHash()
 {
+	// The traditional algorithm of this parameter set is not compiled in
+	if (!Composite::supportedSig(CKP_COMP_SIG_MLDSA44_ECDSA_P256_SHA256)) return;
+
 	CK_SESSION_HANDLE hSession = openCompositeSession();
 	CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE;
 	CK_OBJECT_HANDLE hPrk = CK_INVALID_HANDLE;
@@ -3263,6 +3273,9 @@ void SignVerifyTests::testCompositeExternalHash()
 /** Bad templates, parameters and key types are rejected. */
 void SignVerifyTests::testCompositeInvalid()
 {
+	// The traditional algorithm of this parameter set is not compiled in
+	if (!Composite::supportedSig(CKP_COMP_SIG_MLDSA44_ED25519_SHA512)) return;
+
 	CK_SESSION_HANDLE hSession = openCompositeSession();
 	CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE;
 	CK_OBJECT_HANDLE hPrk = CK_INVALID_HANDLE;
@@ -3334,6 +3347,9 @@ void SignVerifyTests::testCompositeInvalid()
 /** Imported composite keys are checked for parameter set and value length. */
 void SignVerifyTests::testCompositeImportLengths()
 {
+	// The traditional algorithm of this parameter set is not compiled in
+	if (!Composite::supportedSig(CKP_COMP_SIG_MLDSA44_ED25519_SHA512)) return;
+
 	CK_SESSION_HANDLE hSession = openCompositeSession();
 	CK_OBJECT_CLASS publicClass = CKO_PUBLIC_KEY;
 	CK_OBJECT_CLASS privateClass = CKO_PRIVATE_KEY;
@@ -3473,6 +3489,7 @@ void SignVerifyTests::testCompositeKnownAnswers()
 
 	for (const CompositeSigKAT& kat : compositeSigKATs)
 	{
+		if (!Composite::supportedSig(kat.parameterSet)) continue;
 		std::string name(kat.name);
 		CK_ULONG parameterSet = kat.parameterSet;
 		std::vector<CK_BYTE> pk = katFromBase64(kat.pk);
@@ -3553,6 +3570,9 @@ void SignVerifyTests::testCompositeKnownAnswers()
 /** Composite keys are found by class, key type, parameter set, label/id and public value. */
 void SignVerifyTests::testCompositeFindObjects()
 {
+	// The traditional algorithm of this parameter set is not compiled in
+	if (!Composite::supportedSig(CKP_COMP_SIG_MLDSA44_ED25519_SHA512) || !Composite::supportedSig(CKP_COMP_SIG_MLDSA65_ED25519_SHA512)) return;
+
 	CK_SESSION_HANDLE hSession = openCompositeSession();
 	CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE, hPrk = CK_INVALID_HANDLE;
 	CK_OBJECT_HANDLE hOtherPuk = CK_INVALID_HANDLE, hOtherPrk = CK_INVALID_HANDLE;

@@ -14,6 +14,7 @@
 #include <string.h>
 #include "EncapDecapTests.h"
 #ifdef P11_TEST_COMPOSITE
+#include "../crypto/CompositeSupport.h"
 #include "../crypto/test/CompositeKemKAT.h"
 #endif
 #if defined(WITH_ML_KEM) && !defined(_WIN32) && !defined(P11_SHARED_LIBRARY)
@@ -911,6 +912,9 @@ CK_SESSION_HANDLE EncapDecapTests::openCompositeSession()
 /** The secret from encapsulation equals the secret from decapsulation; the ciphertext has the size of the key set. */
 void EncapDecapTests::testCompositeEncapsulationDecapsulation(CK_ULONG parameterSet)
 {
+	// The traditional algorithm of this parameter set is not compiled in
+	if (!Composite::supportedKem(parameterSet)) return;
+
 	CK_SESSION_HANDLE hSession = openCompositeSession();
 	CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE;
 	CK_OBJECT_HANDLE hPrk = CK_INVALID_HANDLE;
@@ -971,6 +975,9 @@ void EncapDecapTests::testCompositeEncapsulationDecapsulation(CK_ULONG parameter
 /** Bad parameters and key types are rejected. */
 void EncapDecapTests::testCompositeInvalid()
 {
+	// The traditional algorithm of this parameter set is not compiled in
+	if (!Composite::supportedKem(CKP_COMP_KEM_MLKEM768_X25519)) return;
+
 	CK_SESSION_HANDLE hSession = openCompositeSession();
 	CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE;
 	CK_OBJECT_HANDLE hPrk = CK_INVALID_HANDLE;
@@ -1048,6 +1055,9 @@ void EncapDecapTests::testCompositeInvalid()
 /** Imported composite KEM keys are checked for parameter set and value length. */
 void EncapDecapTests::testCompositeImportLengths()
 {
+	// The traditional algorithm of this parameter set is not compiled in
+	if (!Composite::supportedKem(CKP_COMP_KEM_MLKEM768_X25519)) return;
+
 	CK_SESSION_HANDLE hSession = openCompositeSession();
 	CK_OBJECT_CLASS publicClass = CKO_PUBLIC_KEY;
 	CK_KEY_TYPE keyType = CKK_COMP_KEM;
@@ -1134,6 +1144,7 @@ void EncapDecapTests::testCompositeKnownAnswers()
 
 	for (const CompositeKemKAT& kat : compositeKemKATs)
 	{
+		if (!Composite::supportedKem(kat.parameterSet)) continue;
 		std::string name(kat.name);
 		CK_ULONG parameterSet = kat.parameterSet;
 		std::vector<CK_BYTE> ek = katFromBase64(kat.ek);

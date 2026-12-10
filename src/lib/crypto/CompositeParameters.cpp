@@ -123,6 +123,8 @@ ByteString Composite::publicKeyInfo(unsigned long keyType, unsigned long paramet
 
 const SigSet* Composite::findSig(unsigned long parameterSet)
 {
+	if (!supportedSig(parameterSet))
+		return NULL;
 	for (size_t i = 0; i < COUNT(sigSets); i++)
 		if (sigSets[i].parameterSet == parameterSet)
 			return &sigSets[i];
@@ -131,6 +133,8 @@ const SigSet* Composite::findSig(unsigned long parameterSet)
 
 const KemSet* Composite::findKem(unsigned long parameterSet)
 {
+	if (!supportedKem(parameterSet))
+		return NULL;
 	for (size_t i = 0; i < COUNT(kemSets); i++)
 		if (kemSets[i].parameterSet == parameterSet)
 			return &kemSets[i];
@@ -323,6 +327,7 @@ void Composite::sigPublicKeyRange(unsigned long& min, unsigned long& max)
 	max = 0;
 	for (size_t i = 0; i < COUNT(sigSets); i++)
 	{
+		if (!supportedSig(sigSets[i].parameterSet)) continue;
 		unsigned long lo = (unsigned long)sigPublicKeyMinLength(&sigSets[i]);
 		unsigned long hi = (unsigned long)sigPublicKeyLength(&sigSets[i]);
 		if (lo < min) min = lo;
@@ -336,6 +341,7 @@ void Composite::kemPublicKeyRange(unsigned long& min, unsigned long& max)
 	max = 0;
 	for (size_t i = 0; i < COUNT(kemSets); i++)
 	{
+		if (!supportedKem(kemSets[i].parameterSet)) continue;
 		unsigned long lo = (unsigned long)kemPublicKeyMinLength(&kemSets[i]);
 		unsigned long hi = (unsigned long)kemPublicKeyLength(&kemSets[i]);
 		if (lo < min) min = lo;

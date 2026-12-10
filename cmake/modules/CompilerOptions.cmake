@@ -429,6 +429,25 @@ elseif(WITH_CRYPTO_BACKEND STREQUAL "openssl")
         message(STATUS "OpenSSL: Support for SLH-DSA is disabled")
     endif(ENABLE_SLHDSA)
 
+    # acx_openssl_x25519.m4 and acx_openssl_x448.m4, only used by the composite KEM algorithms
+    foreach(montgomery X25519 X448)
+        string(TOLOWER ${montgomery} montgomery_lower)
+        set(testfile ${CMAKE_SOURCE_DIR}/cmake/modules/tests/test_openssl_${montgomery_lower}.c)
+        try_run(RUN_${montgomery} COMPILE_RESULT
+                "${CMAKE_BINARY_DIR}/prebuild_santity_tests" ${testfile}
+                LINK_LIBRARIES ${CRYPTO_LIBS}
+                CMAKE_FLAGS
+                    "-DINCLUDE_DIRECTORIES=${CRYPTO_INCLUDES}"
+                )
+        if(COMPILE_RESULT AND RUN_${montgomery} EQUAL 0)
+            set(WITH_${montgomery} 1)
+            message(STATUS "OpenSSL: Found ${montgomery}")
+        else()
+            unset(WITH_${montgomery})
+            message(STATUS "OpenSSL: ${montgomery} is not available")
+        endif()
+    endforeach()
+
     # acx_openssl_mlkem.m4
     if(ENABLE_MLKEM)
         # ML-KEM
@@ -546,12 +565,14 @@ else()
     message(FATAL_ERROR "Crypto backend '${WITH_CRYPTO_BACKEND}' not supported. Use openssl or botan.")
 endif()
 
-# Composite algorithms combine ML-DSA, ML-KEM, ECC and EdDSA of the crypto backend
-if(WITH_ML_DSA AND WITH_ML_KEM AND WITH_ECC AND WITH_EDDSA)
+# Composite algorithms combine ML-DSA or ML-KEM with a traditional algorithm.
+# Parameter sets whose traditional algorithm is missing (ECC, EdDSA, ...) are
+# left out at compile time, see CompositeParameters.h
+if(WITH_ML_DSA AND WITH_ML_KEM)
     set(WITH_COMPOSITE 1)
     message(STATUS "Composite algorithms are enabled")
 else()
-    message(STATUS "Composite algorithms are disabled (need ML-DSA, ML-KEM, ECC and EdDSA)")
+    message(STATUS "Composite algorithms are disabled (need ML-DSA and ML-KEM)")
 endif()
 
 # Find SQLite3

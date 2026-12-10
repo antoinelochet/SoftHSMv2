@@ -160,6 +160,12 @@
 /* Compile with ML-KEM support */
 #cmakedefine WITH_ML_KEM @WITH_ML_KEM@
 
+/* Compile with X25519 support */
+#cmakedefine WITH_X25519 @WITH_X25519@
+
+/* Compile with X448 support */
+#cmakedefine WITH_X448 @WITH_X448@
+
 /* Compile with composite algorithm support */
 #cmakedefine WITH_COMPOSITE @WITH_COMPOSITE@
 

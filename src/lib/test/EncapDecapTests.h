@@ -17,8 +17,8 @@
 #include <string>
 #include <vector>
 
-// Composite KEMs need ML-DSA, ML-KEM, ECC and EdDSA from OpenSSL
-#if defined(WITH_OPENSSL) && defined(WITH_ML_DSA) && defined(WITH_ML_KEM) && defined(WITH_ECC) && defined(WITH_EDDSA)
+// Composite signatures and KEMs, when the build has them
+#ifdef WITH_COMPOSITE
 #define P11_TEST_COMPOSITE
 #endif
 #include <cppunit/extensions/HelperMacros.h>
