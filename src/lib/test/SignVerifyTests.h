@@ -103,6 +103,7 @@ class SignVerifyTests : public TestsBase
 	CPPUNIT_TEST(testCompositeMechanismInfo);
 	CPPUNIT_TEST(testCompositeKnownAnswers);
 	CPPUNIT_TEST(testCompositeFindObjects);
+	CPPUNIT_TEST(testCompositeWrapUnwrap);
 #endif
 	CPPUNIT_TEST(testSignInitWrongKeyType);
 	CPPUNIT_TEST(testVerifyInitWrongKeyType);
@@ -157,6 +158,7 @@ public:
 	void testCompositeMechanismInfo();
 	void testCompositeKnownAnswers();
 	void testCompositeFindObjects();
+	void testCompositeWrapUnwrap();
 #endif
 	void testSignInitWrongKeyType();
 	void testVerifyInitWrongKeyType();
@@ -172,7 +174,7 @@ protected:
 	void signVerifyMismatchedSLHDSAParams(CK_BYTE_PTR digest, size_t digestSize, CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPublicKey, CK_OBJECT_HANDLE hPrivateKey, CK_MECHANISM_PTR signMechanism, CK_MECHANISM_PTR verifyMechanism, CK_RV expectedRV);
 #endif
 #ifdef P11_TEST_COMPOSITE
-	CK_RV generateComposite(CK_ULONG parameterSet, CK_SESSION_HANDLE hSession, CK_BBOOL bTokenPuk, CK_BBOOL bPrivatePuk, CK_BBOOL bTokenPrk, CK_BBOOL bPrivatePrk, CK_OBJECT_HANDLE &hPuk, CK_OBJECT_HANDLE &hPrk);
+	CK_RV generateComposite(CK_ULONG parameterSet, CK_SESSION_HANDLE hSession, CK_BBOOL bTokenPuk, CK_BBOOL bPrivatePuk, CK_BBOOL bTokenPrk, CK_BBOOL bPrivatePrk, CK_OBJECT_HANDLE &hPuk, CK_OBJECT_HANDLE &hPrk, CK_BBOOL bExtractable = CK_FALSE);
 	CK_SESSION_HANDLE openCompositeSession();
 #endif
 	CK_RV generateRSA(CK_SESSION_HANDLE hSession, CK_BBOOL bTokenPuk, CK_BBOOL bPrivatePuk, CK_BBOOL bTokenPrk, CK_BBOOL bPrivatePrk, CK_OBJECT_HANDLE &hPuk, CK_OBJECT_HANDLE &hPrk);

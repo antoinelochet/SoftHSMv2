@@ -28,6 +28,7 @@ public:
 	// Validation of imported keys
 	virtual bool checkPublicKey(unsigned long keyType, unsigned long parameterSet, const ByteString& value);
 	virtual bool checkPrivateKey(unsigned long keyType, unsigned long parameterSet, const ByteString& value);
+	virtual bool derivePublicKey(unsigned long keyType, unsigned long parameterSet, const ByteString& privateValue, ByteString& publicValue);
 
 	// Signing functions
 	virtual bool sign(PrivateKey* privateKey, const ByteString& dataToSign, ByteString& signature, const AsymMech::Type mechanism, const MechanismParam* mechanismParam = NULL);

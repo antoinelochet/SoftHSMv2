@@ -27,6 +27,10 @@ public:
 	// specifications. keyType is CKK_COMP_SIG or CKK_COMP_KEM.
 	virtual bool checkPublicKey(unsigned long keyType, unsigned long parameterSet, const ByteString& value) = 0;
 	virtual bool checkPrivateKey(unsigned long keyType, unsigned long parameterSet, const ByteString& value) = 0;
+
+	// Public key (CKA_VALUE of the public key) of a private key value; false if it is
+	// not a valid private key of the parameter set
+	virtual bool derivePublicKey(unsigned long keyType, unsigned long parameterSet, const ByteString& privateValue, ByteString& publicValue) = 0;
 };
 
 #endif // WITH_COMPOSITE

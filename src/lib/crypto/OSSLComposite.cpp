@@ -496,6 +496,16 @@ namespace
 		return pkey;
 	}
 
+	// Public key of an ML-DSA or ML-KEM key
+	bool mlPublicKey(EVP_PKEY* pkey, ByteString& pub)
+	{
+		size_t len = 0;
+		if (!EVP_PKEY_get_octet_string_param(pkey, OSSL_PKEY_PARAM_PUB_KEY, NULL, 0, &len) || len == 0)
+			return false;
+		pub.resize(len);
+		return EVP_PKEY_get_octet_string_param(pkey, OSSL_PKEY_PARAM_PUB_KEY, pub.byte_str(), len, &len) != 0;
+	}
+
 	// Generate a component key pair from a fresh random seed
 	bool mlKeyGen(const char* name, size_t seedLength, ByteString& seed, ByteString& pub)
 	{
@@ -509,12 +519,7 @@ namespace
 			ERROR_MSG("Component key generation from seed failed (0x%08lX)", ERR_get_error());
 			return false;
 		}
-
-		size_t len = 0;
-		if (!EVP_PKEY_get_octet_string_param(pkey.get(), OSSL_PKEY_PARAM_PUB_KEY, NULL, 0, &len) || len == 0)
-			return false;
-		pub.resize(len);
-		return EVP_PKEY_get_octet_string_param(pkey.get(), OSSL_PKEY_PARAM_PUB_KEY, pub.byte_str(), len, &len) != 0;
+		return mlPublicKey(pkey.get(), pub);
 	}
 
 	// ML-DSA signature of M' with the label of the composite as the ML-DSA context
@@ -849,6 +854,23 @@ bool OSSLComposite::checkPrivateKey(unsigned long keyType, unsigned long paramet
 	tradPrivate.wipe();
 	encoded.wipe();
 	return valid;
+}
+
+// mldsaPK || tradPK from mldsaSeed || tradSK (or the ML-KEM equivalents)
+bool OSSLComposite::derivePublicKey(unsigned long keyType, unsigned long parameterSet, const ByteString& privateValue, ByteString& publicValue)
+{
+	Components c;
+	if (!getComponents(keyType, parameterSet, c) || privateValue.size() <= c.seedLength)
+		return false;
+
+	PKey mlKey(mlKeyFromSeed(c.mlName, privateValue.substr(0, c.seedLength)));
+	PKey tradKey(tradLoadPrivate(c.trad, c.rsaBits, c.curve, privateValue.substr(c.seedLength)));
+	ByteString mlPublic, tradPublic;
+	if (!mlKey || !tradKey || !mlPublicKey(mlKey.get(), mlPublic) || !encodePublicKey(tradKey.get(), c.trad, tradPublic))
+		return false;
+
+	publicValue = mlPublic + tradPublic;
+	return true;
 }
 
 // Prepare a multi-part operation: parse the parameters and start PH(M)

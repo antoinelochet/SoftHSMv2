@@ -80,6 +80,15 @@ namespace Composite
 	// DER SubjectPublicKeyInfo for CKA_PUBLIC_KEY_INFO, empty if the parameter set is unsupported
 	ByteString publicKeyInfo(unsigned long keyType, unsigned long parameterSet, const ByteString& publicValue);
 
+	// DER PrivateKeyInfo (PKCS#8) of a private key, empty if the parameter set is unsupported
+	ByteString privateKeyInfo(unsigned long keyType, unsigned long parameterSet, const ByteString& privateValue);
+
+	// Parse a PrivateKeyInfo made by privateKeyInfo(); false if it is malformed, has a version
+	// other than 0, algorithm parameters or attributes, or the parameter set is unsupported.
+	// zeroPadded accepts up to 7 trailing zero bytes, the padding of CKM_AES_KEY_WRAP.
+	// The private key itself is not checked.
+	bool parsePrivateKeyInfo(const ByteString& der, unsigned long& keyType, unsigned long& parameterSet, ByteString& privateValue, bool zeroPadded = false);
+
 	// Sizes in bytes. RSA components use the public exponent 65537, so every
 	// composite public key has a fixed length.
 	size_t sigPublicKeyLength(const SigSet* set);
