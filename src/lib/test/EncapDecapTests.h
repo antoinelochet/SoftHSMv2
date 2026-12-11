@@ -47,6 +47,7 @@ class EncapDecapTests : public TestsBase
 	CPPUNIT_TEST(testCompositeInvalid);
 	CPPUNIT_TEST(testCompositeImportLengths);
 	CPPUNIT_TEST(testCompositeKnownAnswers);
+	CPPUNIT_TEST(testCompositeWrapUnwrap);
 #endif
 	CPPUNIT_TEST_SUITE_END();
 
@@ -67,6 +68,7 @@ public:
 	void testCompositeInvalid();
 	void testCompositeImportLengths();
 	void testCompositeKnownAnswers();
+	void testCompositeWrapUnwrap();
 #endif
 
 protected:
@@ -74,7 +76,7 @@ protected:
 	CK_RV generateMLKEM(CK_ULONG parameterSet, CK_SESSION_HANDLE hSession, CK_BBOOL bTokenPuk, CK_BBOOL bPrivatePuk, CK_BBOOL bTokenPrk, CK_BBOOL bPrivatePrk, CK_OBJECT_HANDLE &hPuk, CK_OBJECT_HANDLE &hPrk);
 #endif
 #ifdef P11_TEST_COMPOSITE
-	CK_RV generateComposite(CK_ULONG parameterSet, CK_SESSION_HANDLE hSession, CK_BBOOL bTokenPuk, CK_BBOOL bPrivatePuk, CK_BBOOL bTokenPrk, CK_BBOOL bPrivatePrk, CK_OBJECT_HANDLE &hPuk, CK_OBJECT_HANDLE &hPrk);
+	CK_RV generateComposite(CK_ULONG parameterSet, CK_SESSION_HANDLE hSession, CK_BBOOL bTokenPuk, CK_BBOOL bPrivatePuk, CK_BBOOL bTokenPrk, CK_BBOOL bPrivatePrk, CK_OBJECT_HANDLE &hPuk, CK_OBJECT_HANDLE &hPrk, CK_BBOOL bExtractable = CK_FALSE);
 	CK_SESSION_HANDLE openCompositeSession();
 #endif
 

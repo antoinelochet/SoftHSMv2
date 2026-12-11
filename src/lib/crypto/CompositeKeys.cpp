@@ -108,12 +108,12 @@ unsigned long CompositePrivateKey::getPrehashLength() const
 
 ByteString CompositePrivateKey::PKCS8Encode()
 {
-	return ByteString();
+	return Composite::privateKeyInfo(keyType, parameterSet, value);
 }
 
-bool CompositePrivateKey::PKCS8Decode(const ByteString& /*ber*/)
+bool CompositePrivateKey::PKCS8Decode(const ByteString& ber)
 {
-	return false;
+	return Composite::parsePrivateKeyInfo(ber, keyType, parameterSet, value);
 }
 
 ByteString CompositePrivateKey::serialise() const

@@ -460,4 +460,104 @@ void CompositeSigTests::testKeyTypeIsEnforced()
 
 	composite->recycleKeyPair(sigKP);
 }
+
+// SEQUENCE with the given content
+static ByteString derSequence(const ByteString& content)
+{
+	ByteString out;
+	out += (unsigned char) 0x30;
+	size_t len = content.size();
+	if (len < 0x80)
+	{
+		out += (unsigned char) len;
+	}
+	else
+	{
+		unsigned char bytes[sizeof(size_t)];
+		size_t n = 0;
+		for (size_t l = len; l > 0; l >>= 8)
+			bytes[n++] = (unsigned char)(l & 0xff);
+		out += (unsigned char)(0x80 | n);
+		while (n > 0)
+			out += bytes[--n];
+	}
+	return out + content;
+}
+
+// The PKCS#8 encoding of the RFC 10073 private keys is the one of OpenSSL and decodes to
+// the same key; anything but version 0, an OID without parameters and the key is refused
+void CompositeSigTests::testSigPKCS8()
+{
+	for (const CompositeSigKAT& kat : compositeSigKATs)
+	{
+		if (!Composite::supportedSig(kat.parameterSet)) continue;
+		ByteString sk = fromBase64(kat.sk);
+		CompositePrivateKey key;
+		key.setKeyType(CKK_COMP_SIG);
+		key.setParameterSet(kat.parameterSet);
+		key.setValue(sk);
+		ByteString der = key.PKCS8Encode();
+		CPPUNIT_ASSERT_MESSAGE(kat.name, der == opensslPrivateKeyInfo(Composite::findSig(kat.parameterSet)->oidArc, sk));
+
+		CompositePrivateKey decoded;
+		CPPUNIT_ASSERT_MESSAGE(kat.name, decoded.PKCS8Decode(der));
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(kat.name, (unsigned long)CKK_COMP_SIG, decoded.getKeyType());
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(kat.name, kat.parameterSet, decoded.getParameterSet());
+		CPPUNIT_ASSERT_MESSAGE(kat.name, decoded.getValue() == sk);
+	}
+
+	// The RSA parameter sets are always available
+	const CompositeSigKAT& kat = compositeSigKATs[0];
+	CPPUNIT_ASSERT_EQUAL((unsigned long)CKP_COMP_SIG_MLDSA44_RSA2048_PSS_SHA256, kat.parameterSet);
+	unsigned arc = Composite::findSig(kat.parameterSet)->oidArc;
+	ByteString sk = fromBase64(kat.sk);
+	ByteString der = opensslPrivateKeyInfo(arc, sk);
+	size_t headerLength = (der[1] & 0x80) ? 2 + (der[1] & 0x7f) : 2;
+	CompositePrivateKey decoded;
+
+	CPPUNIT_ASSERT(!decoded.PKCS8Decode(ByteString()));
+	CPPUNIT_ASSERT(!decoded.PKCS8Decode(der.substr(0, der.size() - 1)));
+	ByteString trailing = der;
+	trailing += (unsigned char) 0x00;
+	CPPUNIT_ASSERT(!decoded.PKCS8Decode(trailing));
+
+	// Up to 7 zero bytes of CKM_AES_KEY_WRAP padding are accepted only when asked for
+	unsigned long keyType = 0, parameterSet = 0;
+	ByteString value;
+	ByteString padded = der;
+	for (size_t i = 0; i < 7; i++)
+		padded += (unsigned char) 0x00;
+	CPPUNIT_ASSERT(!Composite::parsePrivateKeyInfo(padded, keyType, parameterSet, value));
+	CPPUNIT_ASSERT(Composite::parsePrivateKeyInfo(padded, keyType, parameterSet, value, true));
+	CPPUNIT_ASSERT(keyType == CKK_COMP_SIG && parameterSet == kat.parameterSet && value == sk);
+	ByteString tooLong = padded;
+	tooLong += (unsigned char) 0x00;
+	CPPUNIT_ASSERT(!Composite::parsePrivateKeyInfo(tooLong, keyType, parameterSet, value, true));
+	ByteString nonZero = der;
+	nonZero += (unsigned char) 0x01;
+	CPPUNIT_ASSERT(!Composite::parsePrivateKeyInfo(nonZero, keyType, parameterSet, value, true));
+
+	ByteString version1 = der;
+	version1[headerLength + 2] = 0x01;
+	CPPUNIT_ASSERT(!decoded.PKCS8Decode(version1));
+	// Empty attributes [0] after the key
+	ByteString attributes = der.substr(headerLength);
+	attributes += (unsigned char) 0xa0;
+	attributes += (unsigned char) 0x00;
+	CPPUNIT_ASSERT(!decoded.PKCS8Decode(derSequence(attributes)));
+	CPPUNIT_ASSERT(!decoded.PKCS8Decode(opensslPrivateKeyInfo(arc, sk, V_ASN1_NULL)));
+	// 36 and 67 are next to the composite arcs
+	CPPUNIT_ASSERT(!decoded.PKCS8Decode(opensslPrivateKeyInfo(36, sk)));
+	CPPUNIT_ASSERT(!decoded.PKCS8Decode(opensslPrivateKeyInfo(67, sk)));
+
+	// Unknown parameter sets and key types have no encoding
+	CompositePrivateKey unknown;
+	unknown.setKeyType(CKK_COMP_SIG);
+	unknown.setParameterSet(0x7fff);
+	unknown.setValue(sk);
+	CPPUNIT_ASSERT(unknown.PKCS8Encode().size() == 0);
+	unknown.setKeyType(CKK_ML_DSA);
+	unknown.setParameterSet(kat.parameterSet);
+	CPPUNIT_ASSERT(unknown.PKCS8Encode().size() == 0);
+}
 #endif

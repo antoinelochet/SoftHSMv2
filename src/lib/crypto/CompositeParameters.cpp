@@ -88,26 +88,34 @@ static const KemSet kemSets[] =
 	{ CKP_COMP_KEM_MLKEM1024_ECDH_P521,            "MLKEM1024-P521",        14, CKP_ML_KEM_1024, ECDH,     0,    &P521, 66 }
 };
 
-// SubjectPublicKeyInfo of a composite public key: the AlgorithmIdentifier has no parameters
-// and the BIT STRING holds the public key as in CKA_VALUE (RFC 10073 and the composite KEM draft)
-ByteString Composite::publicKeyInfo(unsigned long keyType, unsigned long parameterSet, const ByteString& publicValue)
+// Last arc of the OID 1.3.6.1.5.5.7.6 of a parameter set, 0 if the set is unsupported
+static unsigned oidArc(unsigned long keyType, unsigned long parameterSet)
 {
-	unsigned arc = 0;
 	if (keyType == CKK_COMP_SIG)
 	{
 		const SigSet* set = findSig(parameterSet);
-		if (set != NULL) arc = set->oidArc;
+		return set != NULL ? set->oidArc : 0;
 	}
-	else if (keyType == CKK_COMP_KEM)
+	if (keyType == CKK_COMP_KEM)
 	{
 		const KemSet* set = findKem(parameterSet);
-		if (set != NULL) arc = set->oidArc;
+		return set != NULL ? set->oidArc : 0;
 	}
+	return 0;
+}
+
+// AlgorithmIdentifier SEQUENCE { OID 1.3.6.1.5.5.7.6 } without the last arc; all arcs are below 128
+// and the composite specifications leave the parameters absent
+static const unsigned char algorithmPrefix[] = { 0x30, 0x0a, 0x06, 0x08, 0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x06 };
+
+// SubjectPublicKeyInfo of a composite public key: the BIT STRING holds the public
+// key as in CKA_VALUE (RFC 10073 and the composite KEM draft)
+ByteString Composite::publicKeyInfo(unsigned long keyType, unsigned long parameterSet, const ByteString& publicValue)
+{
+	unsigned arc = oidArc(keyType, parameterSet);
 	if (arc == 0 || publicValue.size() == 0) return ByteString();
 
-	// SEQUENCE { OID 1.3.6.1.5.5.7.6.arc }, all arcs are below 128
-	static const unsigned char algorithm[] = { 0x30, 0x0a, 0x06, 0x08, 0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x06 };
-	ByteString info(algorithm, sizeof(algorithm));
+	ByteString info(algorithmPrefix, sizeof(algorithmPrefix));
 	info += (unsigned char) arc;
 
 	// BIT STRING with no unused bits
@@ -117,6 +125,95 @@ ByteString Composite::publicKeyInfo(unsigned long keyType, unsigned long paramet
 	info += derElement(0x03, bits);
 
 	return derElement(0x30, info);
+}
+
+// PrivateKeyInfo (RFC 5208) of a composite private key: version 0, no attributes, and the
+// OCTET STRING holds the private key as in CKA_VALUE (RFC 10073 and the composite KEM draft)
+ByteString Composite::privateKeyInfo(unsigned long keyType, unsigned long parameterSet, const ByteString& privateValue)
+{
+	unsigned arc = oidArc(keyType, parameterSet);
+	if (arc == 0 || privateValue.size() == 0) return ByteString();
+
+	static const unsigned char version[] = { 0x02, 0x01, 0x00 };
+	ByteString info(version, sizeof(version));
+	info += ByteString(algorithmPrefix, sizeof(algorithmPrefix));
+	info += (unsigned char) arc;
+	info += derElement(0x04, privateValue);
+
+	return derElement(0x30, info);
+}
+
+// Read the header of a DER element with the given tag at pos; on success pos is the
+// start of the content. Only the minimal definite length encoding is accepted.
+static bool derHeader(const ByteString& in, size_t& pos, unsigned char tag, size_t& length)
+{
+	const unsigned char* p = in.const_byte_str();
+	size_t size = in.size();
+	if (pos + 2 > size || p[pos] != tag) return false;
+	size_t first = p[pos + 1];
+	pos += 2;
+	if (first < 0x80)
+	{
+		length = first;
+	}
+	else
+	{
+		size_t n = first & 0x7f;
+		if (n == 0 || n > sizeof(size_t) || pos + n > size || p[pos] == 0) return false;
+		length = 0;
+		for (size_t i = 0; i < n; i++)
+			length = (length << 8) | p[pos++];
+		if (length < 0x80) return false;
+	}
+	return length <= size - pos;
+}
+
+bool Composite::parsePrivateKeyInfo(const ByteString& der, unsigned long& keyType, unsigned long& parameterSet, ByteString& privateValue, bool zeroPadded)
+{
+	const unsigned char* p = der.const_byte_str();
+	size_t pos = 0, length = 0;
+	if (!derHeader(der, pos, 0x30, length)) return false;
+	size_t end = pos + length;
+	if (end != der.size())
+	{
+		// CKM_AES_KEY_WRAP pads to its 8 byte block with zeros
+		if (!zeroPadded || der.size() - end >= 8) return false;
+		for (size_t i = end; i < der.size(); i++)
+			if (p[i] != 0x00) return false;
+	}
+
+	// Version 0
+	if (!derHeader(der, pos, 0x02, length) || length != 1 || p[pos] != 0x00) return false;
+	pos += 1;
+
+	// AlgorithmIdentifier of a composite parameter set, without parameters
+	if (pos + sizeof(algorithmPrefix) + 1 > end ||
+	    memcmp(p + pos, algorithmPrefix, sizeof(algorithmPrefix)) != 0) return false;
+	unsigned arc = p[pos + sizeof(algorithmPrefix)];
+	pos += sizeof(algorithmPrefix) + 1;
+
+	// The private key fills the rest: no attributes
+	if (!derHeader(der, pos, 0x04, length) || length == 0 || pos + length != end) return false;
+
+	for (const SigSet& set : sigSets)
+	{
+		if (set.oidArc != arc) continue;
+		if (findSig(set.parameterSet) == NULL) return false;
+		keyType = CKK_COMP_SIG;
+		parameterSet = set.parameterSet;
+		privateValue = der.substr(pos, length);
+		return true;
+	}
+	for (const KemSet& set : kemSets)
+	{
+		if (set.oidArc != arc) continue;
+		if (findKem(set.parameterSet) == NULL) return false;
+		keyType = CKK_COMP_KEM;
+		parameterSet = set.parameterSet;
+		privateValue = der.substr(pos, length);
+		return true;
+	}
+	return false;
 }
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))

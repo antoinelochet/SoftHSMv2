@@ -25,6 +25,7 @@ class CompositeKemTests : public CppUnit::TestFixture
 	CPPUNIT_TEST(testPublicKeyInfo);
 	CPPUNIT_TEST(testUnsupportedParameterSets);
 	CPPUNIT_TEST(testKeyTypeIsEnforced);
+	CPPUNIT_TEST(testKemPKCS8);
 	CPPUNIT_TEST_SUITE_END();
 
 public:
@@ -36,6 +37,7 @@ public:
 	void testPublicKeyInfo();
 	void testUnsupportedParameterSets();
 	void testKeyTypeIsEnforced();
+	void testKemPKCS8();
 
 	void setUp();
 	void tearDown();

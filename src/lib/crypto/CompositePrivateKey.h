@@ -45,7 +45,8 @@ public:
 	void setValue(const ByteString& inValue) { value = inValue; }
 	const ByteString& getValue() const { return value; }
 
-	// Composite keys have no PKCS#8 representation
+	// PrivateKeyInfo with the OID of the parameter set; decoding sets the key type,
+	// the parameter set and the value without checking the key
 	virtual ByteString PKCS8Encode();
 	virtual bool PKCS8Decode(const ByteString& ber);
 

@@ -12,9 +12,12 @@
 #ifndef _SOFTHSM_V2_COMPOSITETESTUTIL_H
 #define _SOFTHSM_V2_COMPOSITETESTUTIL_H
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <openssl/evp.h>
+#include <openssl/objects.h>
+#include <openssl/x509.h>
 #include <cppunit/extensions/HelperMacros.h>
 #include "AsymmetricKeyPair.h"
 #include "CompositeParameters.h"
@@ -73,6 +76,29 @@ static inline ByteString flipFirstBit(const ByteString& in)
 {
 	ByteString out = in;
 	out[0] ^= 0x01;
+	return out;
+}
+
+// PrivateKeyInfo made by OpenSSL with the OID 1.3.6.1.5.5.7.6.arc and an algorithm
+// parameter of the given ASN.1 type, V_ASN1_UNDEF for none
+static inline ByteString opensslPrivateKeyInfo(unsigned arc, const ByteString& value, int parameterType = V_ASN1_UNDEF)
+{
+	char oid[32];
+	snprintf(oid, sizeof(oid), "1.3.6.1.5.5.7.6.%u", arc);
+	ASN1_OBJECT* obj = OBJ_txt2obj(oid, 1);
+	CPPUNIT_ASSERT(obj != NULL);
+	unsigned char* data = (unsigned char*)OPENSSL_malloc(value.size());
+	CPPUNIT_ASSERT(data != NULL);
+	memcpy(data, value.const_byte_str(), value.size());
+	PKCS8_PRIV_KEY_INFO* p8 = PKCS8_PRIV_KEY_INFO_new();
+	CPPUNIT_ASSERT(p8 != NULL);
+	CPPUNIT_ASSERT(PKCS8_pkey_set0(p8, obj, 0, parameterType, NULL, data, (int)value.size()) == 1);
+	unsigned char* der = NULL;
+	int len = i2d_PKCS8_PRIV_KEY_INFO(p8, &der);
+	CPPUNIT_ASSERT(len > 0);
+	ByteString out(der, (size_t)len);
+	OPENSSL_free(der);
+	PKCS8_PRIV_KEY_INFO_free(p8);
 	return out;
 }
 

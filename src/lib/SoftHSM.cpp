@@ -8992,6 +8992,12 @@ CK_RV SoftHSM::C_WrapKey
 				alg = AsymAlgo::MLKEM;
 				break;
 #endif
+#ifdef WITH_COMPOSITE
+			case CKK_COMP_SIG:
+			case CKK_COMP_KEM:
+				alg = AsymAlgo::COMPOSITE;
+				break;
+#endif
 			default:
 				return CKR_KEY_NOT_WRAPPABLE;
 		}
@@ -9044,6 +9050,12 @@ CK_RV SoftHSM::C_WrapKey
 #ifdef WITH_ML_KEM
 			case CKK_ML_KEM:
 				rv = MLKEMUtil::getMLKEMPrivateKey((MLKEMPrivateKey*)privateKey, token, key);
+				break;
+#endif
+#ifdef WITH_COMPOSITE
+			case CKK_COMP_SIG:
+			case CKK_COMP_KEM:
+				rv = CompositeUtil::getCompositePrivateKey((CompositePrivateKey*)privateKey, token, key);
 				break;
 #endif
 		}
@@ -9803,6 +9815,18 @@ CK_RV SoftHSM::C_UnwrapKey
 			else if (keyType == CKK_ML_KEM)
 			{
 				bOK = bOK && MLKEMUtil::setMLKEMPrivateKey(osobject, keydata, token, isPrivate != CK_FALSE);
+			}
+#endif
+#ifdef WITH_COMPOSITE
+			else if (keyType == CKK_COMP_SIG || keyType == CKK_COMP_KEM)
+			{
+				CK_RV compositeRv = CompositeUtil::setCompositePrivateKey(osobject, keydata, token, isPrivate != CK_FALSE, keyType,
+											  pMechanism->mechanism == CKM_AES_KEY_WRAP);
+				if (compositeRv != CKR_OK)
+				{
+					bOK = false;
+					rv = compositeRv;
+				}
 			}
 #endif
 			else
@@ -16172,25 +16196,41 @@ CK_RV SoftHSM::CreateObject(CK_SESSION_HANDLE hSession, CK_ATTRIBUTE_PTR pTempla
 		}
 
 #ifdef WITH_COMPOSITE
-		// Compute CKA_PUBLIC_KEY_INFO of an imported composite public key unless it is supplied
-		if (objClass == CKO_PUBLIC_KEY && (keyType == CKK_COMP_SIG || keyType == CKK_COMP_KEM))
+		// Compute CKA_PUBLIC_KEY_INFO of an imported composite key unless it is supplied; the
+		// public key of a private key is derived from its value, checked by checkCompositeKeyTemplate
+		if ((objClass == CKO_PUBLIC_KEY || objClass == CKO_PRIVATE_KEY) && (keyType == CKK_COMP_SIG || keyType == CKK_COMP_KEM))
 		{
 			CK_ULONG parameterSet = 0;
-			ByteString publicValue;
+			bool hasParameterSet = false;
+			ByteString keyValue;
 			bool hasInfo = false;
 			for (CK_ULONG i = 0; i < ulCount; ++i)
 			{
 				if (pTemplate[i].type == CKA_PARAMETER_SET && pTemplate[i].ulValueLen == sizeof(parameterSet))
+				{
 					memcpy(&parameterSet, pTemplate[i].pValue, sizeof(parameterSet));
+					hasParameterSet = true;
+				}
 				if (pTemplate[i].type == CKA_VALUE)
-					publicValue = ByteString((unsigned char*)pTemplate[i].pValue, pTemplate[i].ulValueLen);
+					keyValue = ByteString((unsigned char*)pTemplate[i].pValue, pTemplate[i].ulValueLen);
 				if (pTemplate[i].type == CKA_PUBLIC_KEY_INFO && pTemplate[i].ulValueLen > 0)
 					hasInfo = true;
 			}
-			if (!hasInfo &&
-			    (!object->startTransaction() ||
-			    !setCompositePublicKeyInfo(object, token, isPrivate != CK_FALSE, keyType, parameterSet, publicValue) ||
-			    !object->commitTransaction()))
+			bool bOK = true;
+			if (!hasInfo && objClass == CKO_PUBLIC_KEY)
+			{
+				bOK = object->startTransaction() &&
+				      setCompositePublicKeyInfo(object, token, isPrivate != CK_FALSE, keyType, parameterSet, keyValue) &&
+				      object->commitTransaction();
+			}
+			// A private key without a parameter set has no public key to derive
+			else if (!hasInfo && objClass == CKO_PRIVATE_KEY && hasParameterSet && keyValue.size() > 0)
+			{
+				bOK = object->startTransaction() &&
+				      CompositeUtil::setDerivedPublicKeyInfo(object, token, isPrivate != CK_FALSE, keyType, parameterSet, keyValue) &&
+				      object->commitTransaction();
+			}
+			if (!bOK)
 			{
 				object->abortTransaction();
 				object->destroyObject();

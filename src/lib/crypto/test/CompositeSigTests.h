@@ -27,6 +27,7 @@ class CompositeSigTests : public CppUnit::TestFixture
 	CPPUNIT_TEST(testSigKeyChecks);
 	CPPUNIT_TEST(testPublicKeyInfo);
 	CPPUNIT_TEST(testUnsupportedParameterSets);
+	CPPUNIT_TEST(testSigPKCS8);
 	CPPUNIT_TEST(testKeyTypeIsEnforced);
 	CPPUNIT_TEST_SUITE_END();
 
@@ -41,6 +42,7 @@ public:
 	void testSigKeyChecks();
 	void testPublicKeyInfo();
 	void testUnsupportedParameterSets();
+	void testSigPKCS8();
 	void testKeyTypeIsEnforced();
 
 	void setUp();

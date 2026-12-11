@@ -3043,13 +3043,12 @@ void SignVerifyTests::testSLHDSAMechanismPolicy()
 
 #ifdef P11_TEST_COMPOSITE
 /** Generate a composite signature pair with the requested parameter set and object visibility. */
-CK_RV SignVerifyTests::generateComposite(CK_ULONG parameterSet, CK_SESSION_HANDLE hSession, CK_BBOOL bTokenPuk, CK_BBOOL bPrivatePuk, CK_BBOOL bTokenPrk, CK_BBOOL bPrivatePrk, CK_OBJECT_HANDLE &hPuk, CK_OBJECT_HANDLE &hPrk)
+CK_RV SignVerifyTests::generateComposite(CK_ULONG parameterSet, CK_SESSION_HANDLE hSession, CK_BBOOL bTokenPuk, CK_BBOOL bPrivatePuk, CK_BBOOL bTokenPrk, CK_BBOOL bPrivatePrk, CK_OBJECT_HANDLE &hPuk, CK_OBJECT_HANDLE &hPrk, CK_BBOOL bExtractable)
 {
 	CK_MECHANISM mechanism = { CKM_COMP_SIG_KEY_PAIR_GEN, NULL_PTR, 0 };
 	CK_KEY_TYPE keyType = CKK_COMP_SIG;
 	CK_BYTE label[] = { 0x12, 0x34 }; // dummy
 	CK_BYTE id[] = { 123 } ; // dummy
-	CK_BBOOL bFalse = CK_FALSE;
 	CK_BBOOL bTrue = CK_TRUE;
 
 	CK_ATTRIBUTE pukAttribs[] = {
@@ -3069,7 +3068,7 @@ CK_RV SignVerifyTests::generateComposite(CK_ULONG parameterSet, CK_SESSION_HANDL
 		{ CKA_SENSITIVE, &bTrue, sizeof(bTrue) },
 		{ CKA_TOKEN, &bTokenPrk, sizeof(bTokenPrk) },
 		{ CKA_PRIVATE, &bPrivatePrk, sizeof(bPrivatePrk) },
-		{ CKA_EXTRACTABLE, &bFalse, sizeof(bFalse) }
+		{ CKA_EXTRACTABLE, &bExtractable, sizeof(bExtractable) }
 	};
 
 	hPuk = CK_INVALID_HANDLE;
@@ -3536,6 +3535,13 @@ void SignVerifyTests::testCompositeKnownAnswers()
 		info.resize(infoAttrib.ulValueLen);
 		CPPUNIT_ASSERT_MESSAGE(name, info == expectedInfo);
 
+		// The imported private key carries the same SubjectPublicKeyInfo, derived from its value
+		std::vector<CK_BYTE> privateInfo(expectedInfo.size() + 16);
+		CK_ATTRIBUTE privateInfoAttrib = { CKA_PUBLIC_KEY_INFO, &privateInfo[0], (CK_ULONG)privateInfo.size() };
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hPrk, &privateInfoAttrib, 1) ));
+		privateInfo.resize(privateInfoAttrib.ulValueLen);
+		CPPUNIT_ASSERT_MESSAGE(name, privateInfo == expectedInfo);
+
 		// Published signatures verify, one-shot and multipart; the context is part of what is signed
 		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_VerifyInit(hSession, &plain, hPuk) ));
 		CPPUNIT_ASSERT_EQUAL_MESSAGE(name, CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_Verify(hSession, message, messageLen, &s[0], (CK_ULONG)s.size()) ));
@@ -3637,6 +3643,214 @@ void SignVerifyTests::testCompositeFindObjects()
 	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_FindObjectsFinal(hSession) ));
 	CPPUNIT_ASSERT_EQUAL((CK_ULONG)4, count);
 
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CloseSession(hSession) ));
+}
+
+/** DER header of an element with the given tag and content length. */
+static std::vector<CK_BYTE> derHeader(CK_BYTE tag, size_t length)
+{
+	std::vector<CK_BYTE> out(1, tag);
+	if (length < 0x80)
+	{
+		out.push_back((CK_BYTE)length);
+		return out;
+	}
+	std::vector<CK_BYTE> bytes;
+	for (size_t l = length; l > 0; l >>= 8)
+		bytes.insert(bytes.begin(), (CK_BYTE)(l & 0xff));
+	out.push_back((CK_BYTE)(0x80 | bytes.size()));
+	out.insert(out.end(), bytes.begin(), bytes.end());
+	return out;
+}
+
+/** PrivateKeyInfo of a composite private key whose OID is 1.3.6.1.5.5.7.6.arc. */
+static std::vector<CK_BYTE> compositePKCS8(CK_BYTE arc, const std::vector<CK_BYTE>& sk)
+{
+	static const CK_BYTE versionAndAlgorithm[] = { 0x02, 0x01, 0x00, 0x30, 0x0a, 0x06, 0x08, 0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x06 };
+	std::vector<CK_BYTE> content(versionAndAlgorithm, versionAndAlgorithm + sizeof(versionAndAlgorithm));
+	content.push_back(arc);
+	std::vector<CK_BYTE> octets = derHeader(0x04, sk.size());
+	content.insert(content.end(), octets.begin(), octets.end());
+	content.insert(content.end(), sk.begin(), sk.end());
+	std::vector<CK_BYTE> out = derHeader(0x30, content.size());
+	out.insert(out.end(), content.begin(), content.end());
+	return out;
+}
+
+/** C_WrapKey exports a composite private key as PKCS#8 and C_UnwrapKey restores it with the parameter set of its OID. */
+void SignVerifyTests::testCompositeWrapUnwrap()
+{
+	CK_SESSION_HANDLE hSession = openCompositeSession();
+	CK_OBJECT_CLASS secretClass = CKO_SECRET_KEY;
+	CK_OBJECT_CLASS publicClass = CKO_PUBLIC_KEY;
+	CK_OBJECT_CLASS privateClass = CKO_PRIVATE_KEY;
+	CK_KEY_TYPE aesType = CKK_AES;
+	CK_KEY_TYPE keyType = CKK_COMP_SIG;
+	CK_KEY_TYPE kemType = CKK_COMP_KEM;
+	CK_BBOOL bTrue = CK_TRUE;
+	CK_BBOOL bFalse = CK_FALSE;
+
+	CK_BYTE aesValue[32] = { 1, 2, 3 };
+	CK_ATTRIBUTE aesTemplate[] = {
+		{ CKA_CLASS, &secretClass, sizeof(secretClass) },
+		{ CKA_KEY_TYPE, &aesType, sizeof(aesType) },
+		{ CKA_VALUE, aesValue, sizeof(aesValue) },
+		{ CKA_ENCRYPT, &bTrue, sizeof(bTrue) },
+		{ CKA_WRAP, &bTrue, sizeof(bTrue) },
+		{ CKA_UNWRAP, &bTrue, sizeof(bTrue) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) }
+	};
+	CK_OBJECT_HANDLE hAes = CK_INVALID_HANDLE;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CreateObject(hSession, aesTemplate, 7, &hAes) ));
+
+	CK_MECHANISM wrapMechanism = { CKM_AES_KEY_WRAP_PAD, NULL_PTR, 0 };
+	CK_ULONG templateSet = CKP_COMP_SIG_MLDSA44_RSA2048_PSS_SHA256;
+	CK_ATTRIBUTE unwrapTemplate[] = {
+		{ CKA_CLASS, &privateClass, sizeof(privateClass) },
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_PRIVATE, &bTrue, sizeof(bTrue) },
+		{ CKA_SIGN, &bTrue, sizeof(bTrue) },
+		{ CKA_SENSITIVE, &bFalse, sizeof(bFalse) },
+		{ CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) },
+		{ CKA_PARAMETER_SET, &templateSet, sizeof(templateSet) }
+	};
+	// Without CKA_PARAMETER_SET
+	const CK_ULONG unwrapCount = 7;
+
+	auto publicKeyInfoOf = [&](CK_OBJECT_HANDLE hKey) -> std::vector<CK_BYTE>
+	{
+		CK_ATTRIBUTE attrib = { CKA_PUBLIC_KEY_INFO, NULL_PTR, 0 };
+		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hKey, &attrib, 1) ));
+		std::vector<CK_BYTE> info(attrib.ulValueLen);
+		if (info.empty()) return info;
+		attrib.pValue = &info[0];
+		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hKey, &attrib, 1) ));
+		return info;
+	};
+
+	static const CK_ULONG sets[] = {
+		CKP_COMP_SIG_MLDSA44_RSA2048_PSS_SHA256, CKP_COMP_SIG_MLDSA44_ECDSA_P256_SHA256,
+		CKP_COMP_SIG_MLDSA44_ED25519_SHA512, CKP_COMP_SIG_MLDSA87_ED448_SHAKE256
+	};
+	std::vector<CK_BYTE> rsaWrapped;
+	for (CK_ULONG parameterSet : sets)
+	{
+		// The traditional algorithm of this parameter set is not compiled in
+		if (!Composite::supportedSig(parameterSet)) continue;
+
+		CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE, hPrk = CK_INVALID_HANDLE;
+		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), generateComposite(parameterSet, hSession, IN_SESSION, IS_PUBLIC, IN_SESSION, IS_PRIVATE, hPuk, hPrk, CK_TRUE));
+
+		CK_ULONG wrappedLen = 0;
+		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_WrapKey(hSession, &wrapMechanism, hAes, hPrk, NULL_PTR, &wrappedLen) ));
+		std::vector<CK_BYTE> wrapped(wrappedLen);
+		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_WrapKey(hSession, &wrapMechanism, hAes, hPrk, &wrapped[0], &wrappedLen) ));
+		wrapped.resize(wrappedLen);
+
+		CK_OBJECT_HANDLE hUnwrapped = CK_INVALID_HANDLE;
+		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_UnwrapKey(hSession, &wrapMechanism, hAes, &wrapped[0], wrappedLen, unwrapTemplate, unwrapCount, &hUnwrapped) ));
+
+		// The parameter set comes from the OID
+		CK_ULONG unwrappedSet = 0;
+		CK_ATTRIBUTE setAttrib = { CKA_PARAMETER_SET, &unwrappedSet, sizeof(unwrappedSet) };
+		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hUnwrapped, &setAttrib, 1) ));
+		CPPUNIT_ASSERT_EQUAL(parameterSet, unwrappedSet);
+
+		// The SubjectPublicKeyInfo is derived from the unwrapped private key
+		std::vector<CK_BYTE> publicInfo = publicKeyInfoOf(hPuk);
+		CPPUNIT_ASSERT(publicInfo.size() > 0);
+		CPPUNIT_ASSERT(publicKeyInfoOf(hUnwrapped) == publicInfo);
+
+		// The unwrapped key signs for the original public key and wraps to the same bytes
+		signVerifySingle(CKM_COMP_SIG, hSession, hPuk, hUnwrapped);
+		std::vector<CK_BYTE> rewrapped(wrappedLen);
+		CK_ULONG rewrappedLen = wrappedLen;
+		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_WrapKey(hSession, &wrapMechanism, hAes, hUnwrapped, &rewrapped[0], &rewrappedLen) ));
+		rewrapped.resize(rewrappedLen);
+		CPPUNIT_ASSERT(rewrapped == wrapped);
+
+		if (parameterSet == CKP_COMP_SIG_MLDSA44_RSA2048_PSS_SHA256)
+			rsaWrapped = wrapped;
+
+		// CKM_AES_KEY_WRAP zero pads the PKCS#8 to its 8 byte block; the padding is not part of the key
+		CK_MECHANISM unpaddedMechanism = { CKM_AES_KEY_WRAP, NULL_PTR, 0 };
+		CK_ULONG unpaddedLen = 0;
+		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_WrapKey(hSession, &unpaddedMechanism, hAes, hPrk, NULL_PTR, &unpaddedLen) ));
+		std::vector<CK_BYTE> unpadded(unpaddedLen);
+		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_WrapKey(hSession, &unpaddedMechanism, hAes, hPrk, &unpadded[0], &unpaddedLen) ));
+		CK_OBJECT_HANDLE hUnpadded = CK_INVALID_HANDLE;
+		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_UnwrapKey(hSession, &unpaddedMechanism, hAes, &unpadded[0], unpaddedLen, unwrapTemplate, unwrapCount, &hUnpadded) ));
+		signVerifySingle(CKM_COMP_SIG, hSession, hPuk, hUnpadded);
+		CPPUNIT_ASSERT(publicKeyInfoOf(hUnpadded) == publicInfo);
+		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_DestroyObject(hSession, hUnpadded) ));
+
+		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_DestroyObject(hSession, hUnwrapped) ));
+		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_DestroyObject(hSession, hPuk) ));
+		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_DestroyObject(hSession, hPrk) ));
+	}
+
+	// The key type of the template must be the one of the OID, which alone gives the parameter set
+	CK_OBJECT_HANDLE hUnwrapped = CK_INVALID_HANDLE;
+	unwrapTemplate[1].pValue = &kemType;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_WRAPPED_KEY_INVALID), CRYPTOKI_F_PTR( C_UnwrapKey(hSession, &wrapMechanism, hAes, &rsaWrapped[0], (CK_ULONG)rsaWrapped.size(), unwrapTemplate, 4, &hUnwrapped) ));
+	CPPUNIT_ASSERT_EQUAL((CK_OBJECT_HANDLE)CK_INVALID_HANDLE, hUnwrapped);
+	unwrapTemplate[1].pValue = &keyType;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_ATTRIBUTE_READ_ONLY), CRYPTOKI_F_PTR( C_UnwrapKey(hSession, &wrapMechanism, hAes, &rsaWrapped[0], (CK_ULONG)rsaWrapped.size(), unwrapTemplate, unwrapCount + 1, &hUnwrapped) ));
+	CPPUNIT_ASSERT_EQUAL((CK_OBJECT_HANDLE)CK_INVALID_HANDLE, hUnwrapped);
+
+	// A PKCS#8 key made outside the token: the RFC 10073 private key unwraps with its
+	// value unchanged and signs for the published public key
+	const CompositeSigKAT& kat = compositeSigKATs[0];
+	CPPUNIT_ASSERT_EQUAL((CK_ULONG)CKP_COMP_SIG_MLDSA44_RSA2048_PSS_SHA256, (CK_ULONG)kat.parameterSet);
+	const CK_BYTE katArc = 37;
+	CK_ULONG katSet = kat.parameterSet;
+	std::vector<CK_BYTE> pk = katFromBase64(kat.pk);
+	std::vector<CK_BYTE> sk = katFromBase64(kat.sk);
+	CK_ATTRIBUTE publicKey[] = {
+		{ CKA_CLASS, &publicClass, sizeof(publicClass) },
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+		{ CKA_PARAMETER_SET, &katSet, sizeof(katSet) },
+		{ CKA_VALUE, &pk[0], (CK_ULONG)pk.size() },
+		{ CKA_VERIFY, &bTrue, sizeof(bTrue) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+	};
+	CK_OBJECT_HANDLE hKatPuk = CK_INVALID_HANDLE;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CreateObject(hSession, publicKey, 6, &hKatPuk) ));
+
+	CK_BYTE iv[16] = { 0 };
+	CK_MECHANISM cbcMechanism = { CKM_AES_CBC_PAD, iv, sizeof(iv) };
+	auto encryptAndUnwrap = [&](const std::vector<CK_BYTE>& plain, CK_OBJECT_HANDLE& hKey) -> CK_RV
+	{
+		std::vector<CK_BYTE> cipher(plain.size() + 16);
+		CK_ULONG cipherLen = (CK_ULONG)cipher.size();
+		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_EncryptInit(hSession, &cbcMechanism, hAes) ));
+		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_Encrypt(hSession, (CK_BYTE_PTR)&plain[0], (CK_ULONG)plain.size(), &cipher[0], &cipherLen) ));
+		hKey = CK_INVALID_HANDLE;
+		return CRYPTOKI_F_PTR( C_UnwrapKey(hSession, &cbcMechanism, hAes, &cipher[0], cipherLen, unwrapTemplate, unwrapCount, &hKey) );
+	};
+
+	CK_OBJECT_HANDLE hKatPrk = CK_INVALID_HANDLE;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), encryptAndUnwrap(compositePKCS8(katArc, sk), hKatPrk));
+	std::vector<CK_BYTE> value(sk.size() + 16);
+	CK_ATTRIBUTE valueAttrib = { CKA_VALUE, &value[0], (CK_ULONG)value.size() };
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hKatPrk, &valueAttrib, 1) ));
+	value.resize(valueAttrib.ulValueLen);
+	CPPUNIT_ASSERT(value == sk);
+	signVerifySingle(CKM_COMP_SIG, hSession, hKatPuk, hKatPrk);
+	CPPUNIT_ASSERT(publicKeyInfoOf(hKatPrk) == publicKeyInfoOf(hKatPuk));
+
+	// A traditional key that does not decode, an unknown OID and data that is not PKCS#8 are invalid
+	CK_OBJECT_HANDLE hInvalid = CK_INVALID_HANDLE;
+	std::vector<CK_BYTE> shortSk(sk.begin(), sk.end() - 1);
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_WRAPPED_KEY_INVALID), encryptAndUnwrap(compositePKCS8(katArc, shortSk), hInvalid));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_WRAPPED_KEY_INVALID), encryptAndUnwrap(compositePKCS8(0x7f, sk), hInvalid));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_WRAPPED_KEY_INVALID), encryptAndUnwrap(std::vector<CK_BYTE>{ 0x30, 0x00 }, hInvalid));
+	CPPUNIT_ASSERT_EQUAL((CK_OBJECT_HANDLE)CK_INVALID_HANDLE, hInvalid);
+
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_DestroyObject(hSession, hKatPrk) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_DestroyObject(hSession, hKatPuk) ));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_DestroyObject(hSession, hAes) ));
 	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR( C_CloseSession(hSession) ));
 }
 #endif

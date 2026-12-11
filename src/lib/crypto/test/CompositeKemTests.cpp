@@ -288,4 +288,27 @@ void CompositeKemTests::testKeyTypeIsEnforced()
 
 	composite->recycleKeyPair(kemKP);
 }
+
+// The PKCS#8 encoding of the published composite KEM private keys is the one of
+// OpenSSL, and its OID gives back the KEM key type and parameter set
+void CompositeKemTests::testKemPKCS8()
+{
+	for (const CompositeKemKAT& kat : compositeKemKATs)
+	{
+		if (!Composite::supportedKem(kat.parameterSet)) continue;
+		ByteString dk = fromBase64(kat.dk);
+		CompositePrivateKey key;
+		key.setKeyType(CKK_COMP_KEM);
+		key.setParameterSet(kat.parameterSet);
+		key.setValue(dk);
+		ByteString der = key.PKCS8Encode();
+		CPPUNIT_ASSERT_MESSAGE(kat.name, der == opensslPrivateKeyInfo(Composite::findKem(kat.parameterSet)->oidArc, dk));
+
+		CompositePrivateKey decoded;
+		CPPUNIT_ASSERT_MESSAGE(kat.name, decoded.PKCS8Decode(der));
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(kat.name, (unsigned long)CKK_COMP_KEM, decoded.getKeyType());
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(kat.name, kat.parameterSet, decoded.getParameterSet());
+		CPPUNIT_ASSERT_MESSAGE(kat.name, decoded.getValue() == dk);
+	}
+}
 #endif
