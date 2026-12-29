@@ -22,6 +22,8 @@ set(WITH_CRYPTO_BACKEND "openssl"
     CACHE STRING "Select crypto backend (openssl|openssl-v3|openssl-v1|openssl-libressl|openssl-awslc|botan)")
 set(TEST_OBJECTSTORE_BACKEND "file"
     CACHE STRING "Select object store backend that the tests run with (file|db)")
+set(SANITIZE ""
+    CACHE STRING "Build with sanitizers: a list of address, undefined, thread, leak. thread excludes address and leak")
 set(WITH_P11_KIT ""
     CACHE STRING "Specify install path of the p11-kit module, will override path given by pkg-config")
 
@@ -131,6 +133,37 @@ set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH}
 # Custom Modules
 include(CompilerOptions)
 include(GenerateExportHeader)
+
+# Sanitizers (GCC and Clang). Added with add_compile_options and add_link_options, not with
+# CMAKE_CXX_FLAGS, because those are not passed to the configure-time checks (try_compile
+# and try_run). Instrumented check programs would fail: LeakSanitizer fails one that leaks.
+if(SANITIZE)
+    if(NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        message(FATAL_ERROR "SANITIZE is only supported with GCC and Clang")
+    endif()
+    string(REPLACE "," ";" SANITIZE_LIST "${SANITIZE}")
+    foreach(sanitizer ${SANITIZE_LIST})
+        if(NOT sanitizer MATCHES "^(address|undefined|thread|leak)$")
+            message(FATAL_ERROR "Unknown sanitizer '${sanitizer}', use address, undefined, thread or leak")
+        endif()
+    endforeach()
+    if("thread" IN_LIST SANITIZE_LIST AND ("address" IN_LIST SANITIZE_LIST OR "leak" IN_LIST SANITIZE_LIST))
+        message(FATAL_ERROR "The thread sanitizer can not be combined with address or leak")
+    endif()
+    list(JOIN SANITIZE_LIST "," SANITIZE_FLAG)
+    add_compile_options(-fsanitize=${SANITIZE_FLAG} -fno-omit-frame-pointer)
+    if("undefined" IN_LIST SANITIZE_LIST)
+        # Without this undefined behaviour is only reported and the test still passes
+        add_compile_options(-fno-sanitize-recover=undefined)
+    endif()
+    add_link_options(-fsanitize=${SANITIZE_FLAG})
+    if("address" IN_LIST SANITIZE_LIST OR "leak" IN_LIST SANITIZE_LIST)
+        # softhsm2-util keeps the PKCS #11 library loaded, or the leak checker
+        # reports the library's static singletons once dlclose unmaps them
+        add_compile_definitions(SOFTHSM_KEEP_MODULE_LOADED)
+    endif()
+    message(STATUS "Building with sanitizers: ${SANITIZE_FLAG}")
+endif()
 
 # Enable CTest
 enable_testing()

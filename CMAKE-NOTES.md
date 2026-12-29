@@ -14,6 +14,10 @@ Some options (more can be found in CMakeLists.txt):
 	-DENABLE_MLDSA=ON		Enable support for ML-DSA
 	-DENABLE_SLHDSA=ON		Enable support for SLH-DSA
 	-DENABLE_MLKEM=ON		Enable support for ML-KEM
+	-DSANITIZE=address,undefined	Build with sanitizers (GCC or Clang): a list of
+					address, undefined, thread, leak. thread can not
+					be combined with address or leak. undefined
+					aborts on undefined behaviour
 	-DWITH_MIGRATE=ON		Build migration tool
 	-DWITH_CRYPTO_BACKEND=openssl	Select crypto backend (openssl|openssl-v3|
 					openssl-v1|openssl-libressl|

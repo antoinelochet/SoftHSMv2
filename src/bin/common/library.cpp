@@ -89,15 +89,22 @@ CK_C_GetFunctionList loadLibrary(char* module, void** moduleHandle,
 
 #elif defined(HAVE_DLOPEN)
 	void* pDynLib = NULL;
+	int flags = RTLD_NOW | RTLD_LOCAL;
+
+#if defined(SOFTHSM_KEEP_MODULE_LOADED) && defined(RTLD_NODELETE)
+	// Sanitizer builds: dlclose must not unmap the library, or the leak
+	// checker loses the pointers to its static singletons
+	flags |= RTLD_NODELETE;
+#endif
 
 	// Load PKCS #11 library
 	if (module)
 	{
-		pDynLib = dlopen(module, RTLD_NOW | RTLD_LOCAL);
+		pDynLib = dlopen(module, flags);
 	}
 	else
 	{
-		pDynLib = dlopen(DEFAULT_PKCS11_LIB, RTLD_NOW | RTLD_LOCAL);
+		pDynLib = dlopen(DEFAULT_PKCS11_LIB, flags);
 	}
 
 	*pErrMsg = dlerror();

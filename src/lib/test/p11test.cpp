@@ -79,8 +79,8 @@ int main(int /*argc*/, char**const /*argv*/)
 #endif
 
 #if defined(WITH_OPENSSL) && OPENSSL_VERSION_NUMBER >= 0x30000000L
-	OSSL_PROVIDER_load(NULL, "legacy");
-	OSSL_PROVIDER_load(NULL, "default");
+	OSSL_PROVIDER* legacyProvider = OSSL_PROVIDER_load(NULL, "legacy");
+	OSSL_PROVIDER* defaultProvider = OSSL_PROVIDER_load(NULL, "default");
 #endif
 
 	CPPUNIT_NS::TestFactoryRegistry &registry( CPPUNIT_NS::TestFactoryRegistry::getRegistry() );
@@ -112,5 +112,13 @@ if ( argc<2 ) {
 	CppUnit::TextOutputter consoleOutputter(&result, std::cout);
 	consoleOutputter.write();
 
-	return result.wasSuccessful() ? 0 : 1;
+	const bool successful = result.wasSuccessful();
+
+#if defined(WITH_OPENSSL) && OPENSSL_VERSION_NUMBER >= 0x30000000L
+	// Unload the providers, or leak checkers report them
+	if (defaultProvider != NULL) OSSL_PROVIDER_unload(defaultProvider);
+	if (legacyProvider != NULL) OSSL_PROVIDER_unload(legacyProvider);
+#endif
+
+	return successful ? 0 : 1;
 }
