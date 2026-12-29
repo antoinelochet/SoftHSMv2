@@ -292,7 +292,7 @@ CK_RV DeriveTests::generateDes3Key(CK_SESSION_HANDLE hSession, CK_BBOOL bToken, 
 			     &hKey) );
 }
 
-void DeriveTests::dhDerive(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPublicKey, CK_OBJECT_HANDLE hPrivateKey, CK_OBJECT_HANDLE &hKey)
+void DeriveTests::dhDerive(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPublicKey, CK_OBJECT_HANDLE hPrivateKey, CK_OBJECT_HANDLE &hKey, CK_KEY_TYPE keyType)
 {
 	CK_ATTRIBUTE valAttrib = { CKA_VALUE, NULL_PTR, 0 };
 	CK_RV rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hPublicKey, &valAttrib, 1) );
@@ -304,7 +304,6 @@ void DeriveTests::dhDerive(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPublicK
 	mechanism.pParameter = valAttrib.pValue;
 	mechanism.ulParameterLen = valAttrib.ulValueLen;
 	CK_OBJECT_CLASS keyClass = CKO_SECRET_KEY;
-	CK_KEY_TYPE keyType = CKK_GENERIC_SECRET;
 	CK_BBOOL bFalse = CK_FALSE;
 	CK_BBOOL bTrue = CK_TRUE;
 	CK_ULONG secLen = 32;
@@ -314,19 +313,23 @@ void DeriveTests::dhDerive(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPublicK
 		{ CKA_PRIVATE, &bFalse, sizeof(bFalse) },
 		{ CKA_SENSITIVE, &bFalse, sizeof(bFalse) },
 		{ CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) },
+		{ CKA_ENCRYPT, &bTrue, sizeof(bTrue) },
 		{ CKA_VALUE_LEN, &secLen, sizeof(secLen) }
 	};
+	// The length of a DES key comes from its type
+	CK_ULONG attribCount = sizeof(keyAttribs)/sizeof(CK_ATTRIBUTE);
+	if (keyType == CKK_DES || keyType == CKK_DES2 || keyType == CKK_DES3) attribCount--;
 
 	hKey = CK_INVALID_HANDLE;
 	rv = CRYPTOKI_F_PTR( C_DeriveKey(hSession, &mechanism, hPrivateKey,
-			 keyAttribs, sizeof(keyAttribs)/sizeof(CK_ATTRIBUTE),
+			 keyAttribs, attribCount,
 			 &hKey) );
 	free(valAttrib.pValue);
 	CPPUNIT_ASSERT(rv == CKR_OK);
 }
 
 #if defined(WITH_ECC) || defined(WITH_EDDSA)
-void DeriveTests::ecdhDerive(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPublicKey, CK_OBJECT_HANDLE hPrivateKey, CK_OBJECT_HANDLE &hKey, bool useRaw)
+void DeriveTests::ecdhDerive(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPublicKey, CK_OBJECT_HANDLE hPrivateKey, CK_OBJECT_HANDLE &hKey, bool useRaw, CK_KEY_TYPE keyType)
 {
 	CK_ATTRIBUTE valAttrib = { CKA_EC_POINT, NULL_PTR, 0 };
 	CK_RV rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hPublicKey, &valAttrib, 1) );
@@ -368,7 +371,6 @@ void DeriveTests::ecdhDerive(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPubli
 	mechanism.pParameter = &parms;
 	mechanism.ulParameterLen = sizeof(parms);
 	CK_OBJECT_CLASS keyClass = CKO_SECRET_KEY;
-	CK_KEY_TYPE keyType = CKK_GENERIC_SECRET;
 	CK_BBOOL bFalse = CK_FALSE;
 	CK_BBOOL bTrue = CK_TRUE;
 	CK_ULONG secLen = 32;
@@ -378,12 +380,16 @@ void DeriveTests::ecdhDerive(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPubli
 		{ CKA_PRIVATE, &bFalse, sizeof(bFalse) },
 		{ CKA_SENSITIVE, &bFalse, sizeof(bFalse) },
 		{ CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) },
+		{ CKA_ENCRYPT, &bTrue, sizeof(bTrue) },
 		{ CKA_VALUE_LEN, &secLen, sizeof(secLen) }
 	};
+	// The length of a DES key comes from its type
+	CK_ULONG attribCount = sizeof(keyAttribs)/sizeof(CK_ATTRIBUTE);
+	if (keyType == CKK_DES || keyType == CKK_DES2 || keyType == CKK_DES3) attribCount--;
 
 	hKey = CK_INVALID_HANDLE;
 	rv = CRYPTOKI_F_PTR( C_DeriveKey(hSession, &mechanism, hPrivateKey,
-			 keyAttribs, sizeof(keyAttribs)/sizeof(CK_ATTRIBUTE),
+			 keyAttribs, attribCount,
 			 &hKey) );
 	free(valAttrib.pValue);
 	CPPUNIT_ASSERT(rv == CKR_OK);
@@ -465,6 +471,16 @@ void DeriveTests::testDhDerive()
 	dhDerive(hSessionRW,hPuk2,hPrk1,hKey2);
 	CPPUNIT_ASSERT(compareSecret(hSessionRW,hKey1,hKey2));
 
+	// A generic secret shorter than the shared secret has the check value of its truncated value
+	checkKeyCheckValue(hSessionRW,hKey1,CKK_GENERIC_SECRET);
+
+	// AES and DES3 keys derived from the secret get a check value from the cipher
+	CK_OBJECT_HANDLE hSymKey = CK_INVALID_HANDLE;
+	dhDerive(hSessionRW,hPuk1,hPrk2,hSymKey,CKK_AES);
+	checkKeyCheckValue(hSessionRW,hSymKey,CKK_AES);
+	dhDerive(hSessionRW,hPuk1,hPrk2,hSymKey,CKK_DES3);
+	checkKeyCheckValue(hSessionRW,hSymKey,CKK_DES3);
+
 	// Private Session Keys
         rv = generateDhKeyPair(hSessionRW,IN_SESSION,IS_PRIVATE,IN_SESSION,IS_PRIVATE,hPuk1,hPrk1);
         CPPUNIT_ASSERT(rv == CKR_OK);
@@ -538,6 +554,16 @@ void DeriveTests::testEcdsaDerive()
 	CK_OBJECT_HANDLE hKey2 = CK_INVALID_HANDLE;
 	ecdhDerive(hSessionRW,hPuk2,hPrk1,hKey2,false);
 	CPPUNIT_ASSERT(compareSecret(hSessionRW,hKey1,hKey2));
+
+	// A generic secret shorter than the shared secret has the check value of its truncated value
+	checkKeyCheckValue(hSessionRW,hKey1,CKK_GENERIC_SECRET);
+
+	// AES and DES3 keys derived from the secret get a check value from the cipher
+	CK_OBJECT_HANDLE hSymKey = CK_INVALID_HANDLE;
+	ecdhDerive(hSessionRW,hPuk1,hPrk2,hSymKey,true,CKK_AES);
+	checkKeyCheckValue(hSessionRW,hSymKey,CKK_AES);
+	ecdhDerive(hSessionRW,hPuk1,hPrk2,hSymKey,true,CKK_DES3);
+	checkKeyCheckValue(hSessionRW,hSymKey,CKK_DES3);
 
 	// Private Session Keys
 	rv = generateEcKeyPair("P-384",hSessionRW,IN_SESSION,IS_PRIVATE,IN_SESSION,IS_PRIVATE,hPuk1,hPrk1);
@@ -618,6 +644,16 @@ void DeriveTests::testEddsaDerive(const char* alg)
 	CK_OBJECT_HANDLE hKey2 = CK_INVALID_HANDLE;
 	ecdhDerive(hSessionRW,hPuk2,hPrk1,hKey2,false);
 	CPPUNIT_ASSERT(compareSecret(hSessionRW,hKey1,hKey2));
+
+	// A generic secret shorter than the shared secret has the check value of its truncated value
+	checkKeyCheckValue(hSessionRW,hKey1,CKK_GENERIC_SECRET);
+
+	// AES and DES3 keys derived from the secret get a check value from the cipher
+	CK_OBJECT_HANDLE hSymKey = CK_INVALID_HANDLE;
+	ecdhDerive(hSessionRW,hPuk1,hPrk2,hSymKey,true,CKK_AES);
+	checkKeyCheckValue(hSessionRW,hSymKey,CKK_AES);
+	ecdhDerive(hSessionRW,hPuk1,hPrk2,hSymKey,true,CKK_DES3);
+	checkKeyCheckValue(hSessionRW,hSymKey,CKK_DES3);
 
 	// Private Session Keys
 	rv = generateEdKeyPair(alg,hSessionRW,IN_SESSION,IS_PRIVATE,IN_SESSION,IS_PRIVATE,hPuk1,hPrk1);
@@ -864,6 +900,108 @@ void DeriveTests::testSymDerive()
 	symDerive(hSessionRW,hKeyAes,hDerive,CKM_AES_CBC_ENCRYPT_DATA,CKK_DES2);
 	symDerive(hSessionRW,hKeyAes,hDerive,CKM_AES_CBC_ENCRYPT_DATA,CKK_DES3);
 	symDerive(hSessionRW,hKeyAes,hDerive,CKM_AES_CBC_ENCRYPT_DATA,CKK_AES);
+}
+
+// The check value of a generic secret is the first 3 bytes of the SHA-1 of its value. The
+// check value of an AES or DES key is the first 3 bytes of a block of zeros encrypted with
+// the key in ECB mode. Calculate it through the library to get the expected value.
+void DeriveTests::checkKeyCheckValue(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hKey, CK_KEY_TYPE keyType)
+{
+	if (keyType == CKK_GENERIC_SECRET)
+	{
+		CK_BYTE value[256];
+		CK_ATTRIBUTE valueAttrib = { CKA_VALUE, value, sizeof(value) };
+		CK_RV rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hKey, &valueAttrib, 1) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+
+		CK_MECHANISM mechSha1 = { CKM_SHA_1, NULL_PTR, 0 };
+		CK_BYTE digest[20];
+		CK_ULONG ulDigestLen = sizeof(digest);
+		rv = CRYPTOKI_F_PTR( C_DigestInit(hSession, &mechSha1) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		rv = CRYPTOKI_F_PTR( C_Digest(hSession, value, valueAttrib.ulValueLen, digest, &ulDigestLen) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+
+		CK_BYTE check[3];
+		CK_ATTRIBUTE checkAttrib = { CKA_CHECK_VALUE, check, sizeof(check) };
+		rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hKey, &checkAttrib, 1) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		CPPUNIT_ASSERT(checkAttrib.ulValueLen == sizeof(check));
+		CPPUNIT_ASSERT(memcmp(check, digest, sizeof(check)) == 0);
+		return;
+	}
+
+	CK_MECHANISM mechEncrypt = { CKM_AES_ECB, NULL_PTR, 0 };
+	CK_ULONG blockLen = 16;
+	if (keyType == CKK_DES)
+	{
+		mechEncrypt.mechanism = CKM_DES_ECB;
+		blockLen = 8;
+	}
+	else if (keyType == CKK_DES2 || keyType == CKK_DES3)
+	{
+		mechEncrypt.mechanism = CKM_DES3_ECB;
+		blockLen = 8;
+	}
+
+	CK_BYTE zeros[16];
+	memset(zeros, 0, sizeof(zeros));
+	CK_BYTE cipherText[16];
+	CK_ULONG ulCipherTextLen = sizeof(cipherText);
+	CK_RV rv = CRYPTOKI_F_PTR( C_EncryptInit(hSession, &mechEncrypt, hKey) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_Encrypt(hSession, zeros, blockLen, cipherText, &ulCipherTextLen) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(ulCipherTextLen == blockLen);
+
+	CK_BYTE check[3];
+	CK_ATTRIBUTE checkAttrib = { CKA_CHECK_VALUE, check, sizeof(check) };
+	rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hKey, &checkAttrib, 1) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(checkAttrib.ulValueLen == sizeof(check));
+	CPPUNIT_ASSERT(memcmp(check, cipherText, sizeof(check)) == 0);
+}
+
+void DeriveTests::checkDerivedCheckValue(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hKey, CK_MECHANISM_TYPE mechType, CK_KEY_TYPE keyType)
+{
+	CK_OBJECT_HANDLE hDerive = CK_INVALID_HANDLE;
+	symDerive(hSession, hKey, hDerive, mechType, keyType);
+	checkKeyCheckValue(hSession, hDerive, keyType);
+}
+
+void DeriveTests::testDerivedKeyCheckValue()
+{
+	CK_RV rv;
+	CK_SESSION_HANDLE hSessionRW;
+
+	// Just make sure that we finalize any previous tests
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+
+	rv = CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &hSessionRW) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	rv = CRYPTOKI_F_PTR( C_Login(hSessionRW, CKU_USER, m_userPin1, m_userPin1Length) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	CK_OBJECT_HANDLE hKeyDes = CK_INVALID_HANDLE;
+	CK_OBJECT_HANDLE hKeyAes = CK_INVALID_HANDLE;
+	rv = generateDesKey(hSessionRW, IN_SESSION, IS_PUBLIC, hKeyDes);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = generateAesKey(hSessionRW, IN_SESSION, IS_PUBLIC, hKeyAes);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	// Derived DES, 2-key and 3-key DES and AES keys, from a DES and from an AES base key
+	checkDerivedCheckValue(hSessionRW, hKeyDes, CKM_DES_ECB_ENCRYPT_DATA, CKK_DES);
+	checkDerivedCheckValue(hSessionRW, hKeyDes, CKM_DES_ECB_ENCRYPT_DATA, CKK_DES2);
+	checkDerivedCheckValue(hSessionRW, hKeyDes, CKM_DES_ECB_ENCRYPT_DATA, CKK_DES3);
+	checkDerivedCheckValue(hSessionRW, hKeyDes, CKM_DES_ECB_ENCRYPT_DATA, CKK_AES);
+	checkDerivedCheckValue(hSessionRW, hKeyAes, CKM_AES_ECB_ENCRYPT_DATA, CKK_DES);
+	checkDerivedCheckValue(hSessionRW, hKeyAes, CKM_AES_ECB_ENCRYPT_DATA, CKK_DES3);
+	checkDerivedCheckValue(hSessionRW, hKeyAes, CKM_AES_ECB_ENCRYPT_DATA, CKK_AES);
+	checkDerivedCheckValue(hSessionRW, hKeyAes, CKM_AES_CBC_ENCRYPT_DATA, CKK_AES);
 }
 
 // Create a session AES key for use as the CKM_CONCATENATE_BASE_AND_KEY second key

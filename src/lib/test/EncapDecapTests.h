@@ -26,6 +26,7 @@ class EncapDecapTests : public TestsBase
 	CPPUNIT_TEST(testMLKEMEncapsulationCiphertextIsNull);
 	CPPUNIT_TEST(testMLKEMDecapsulationCiphertextIsNull);
 	CPPUNIT_TEST(testMLKEMGenericSecretCheckValue);
+	CPPUNIT_TEST(testMLKEMAesCheckValue);
 	CPPUNIT_TEST(testMLKEMInvalidCheckValue);
 	CPPUNIT_TEST(testMLKEMDecapsulationCiphertextLengthIsZero);
 	CPPUNIT_TEST(testMLKEMDecapsulationCiphertextLengthIsWrong);
@@ -41,6 +42,7 @@ public:
 	void testMLKEMEncapsulationCiphertextIsNull();
 	void testMLKEMDecapsulationCiphertextIsNull();
 	void testMLKEMGenericSecretCheckValue();
+	void testMLKEMAesCheckValue();
 	void testMLKEMInvalidCheckValue();
 	void testMLKEMDecapsulationCiphertextLengthIsZero();
 	void testMLKEMDecapsulationCiphertextLengthIsWrong();

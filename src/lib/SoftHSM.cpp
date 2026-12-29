@@ -138,6 +138,17 @@ std::auto_ptr<SoftHSM>* SoftHSM::instance = new std::auto_ptr<SoftHSM>();
 
 #endif
 
+// Key check value of an AES or DES key. The check value comes from the cipher, which only
+// AESKey and DESKey know, so the key has to be built as that type: a SymmetricKey cast to it
+// would be undefined behaviour and would calculate the check value of a plain SymmetricKey.
+template <class KeyType>
+static ByteString getKeyCheckValueAs(const ByteString &keyBits, size_t bitLen)
+{
+	KeyType key(bitLen);
+	if (!key.setKeyBits(keyBits)) return ByteString();
+	return key.getKeyCheckValue();
+}
+
 /** Allocate the object wrapper for a supported class and key or certificate type. */
 static CK_RV newP11Object(CK_OBJECT_CLASS objClass, CK_KEY_TYPE keyType, CK_CERTIFICATE_TYPE certType, P11Object **p11object)
 {
@@ -9784,7 +9795,7 @@ CK_RV SoftHSM::C_EncapsulateKey
 							break;
 						case CKK_AES:
 							secret->setBitLen(byteLen * 8);
-							plainKCV = ((AESKey*)secret)->getKeyCheckValue();
+							plainKCV = getKeyCheckValueAs<AESKey>(secretValue, secret->getBitLen());
 							break;
 						default:
 							bOK = false;
@@ -10112,7 +10123,7 @@ CK_RV SoftHSM::C_DecapsulateKey
 							break;
 						case CKK_AES:
 							secret->setBitLen(byteLen * 8);
-							plainKCV = ((AESKey*)secret)->getKeyCheckValue();
+							plainKCV = getKeyCheckValueAs<AESKey>(secretValue, secret->getBitLen());
 							break;
 						default:
 							bOK = false;
@@ -13802,17 +13813,18 @@ CK_RV SoftHSM::deriveDH
 				{
 					case CKK_GENERIC_SECRET:
 						secret->setBitLen(byteLen * 8);
+						bOK = bOK && secret->setKeyBits(secretValue);
 						plainKCV = secret->getKeyCheckValue();
 						break;
 					case CKK_DES:
 					case CKK_DES2:
 					case CKK_DES3:
 						secret->setBitLen(byteLen * 7);
-						plainKCV = ((DESKey*)secret)->getKeyCheckValue();
+						plainKCV = getKeyCheckValueAs<DESKey>(secretValue, secret->getBitLen());
 						break;
 					case CKK_AES:
 						secret->setBitLen(byteLen * 8);
-						plainKCV = ((AESKey*)secret)->getKeyCheckValue();
+						plainKCV = getKeyCheckValueAs<AESKey>(secretValue, secret->getBitLen());
 						break;
 					default:
 						bOK = false;
@@ -14153,17 +14165,18 @@ CK_RV SoftHSM::deriveECDH
 				{
 					case CKK_GENERIC_SECRET:
 						secret->setBitLen(byteLen * 8);
+						bOK = bOK && secret->setKeyBits(secretValue);
 						plainKCV = secret->getKeyCheckValue();
 						break;
 					case CKK_DES:
 					case CKK_DES2:
 					case CKK_DES3:
 						secret->setBitLen(byteLen * 7);
-						plainKCV = ((DESKey*)secret)->getKeyCheckValue();
+						plainKCV = getKeyCheckValueAs<DESKey>(secretValue, secret->getBitLen());
 						break;
 					case CKK_AES:
 						secret->setBitLen(byteLen * 8);
-						plainKCV = ((AESKey*)secret)->getKeyCheckValue();
+						plainKCV = getKeyCheckValueAs<AESKey>(secretValue, secret->getBitLen());
 						break;
 					default:
 						bOK = false;
@@ -14505,17 +14518,18 @@ CK_RV SoftHSM::deriveEDDSA
 				{
 					case CKK_GENERIC_SECRET:
 						secret->setBitLen(byteLen * 8);
+						bOK = bOK && secret->setKeyBits(secretValue);
 						plainKCV = secret->getKeyCheckValue();
 						break;
 					case CKK_DES:
 					case CKK_DES2:
 					case CKK_DES3:
 						secret->setBitLen(byteLen * 7);
-						plainKCV = ((DESKey*)secret)->getKeyCheckValue();
+						plainKCV = getKeyCheckValueAs<DESKey>(secretValue, secret->getBitLen());
 						break;
 					case CKK_AES:
 						secret->setBitLen(byteLen * 8);
-						plainKCV = ((AESKey*)secret)->getKeyCheckValue();
+						plainKCV = getKeyCheckValueAs<AESKey>(secretValue, secret->getBitLen());
 						break;
 					default:
 						bOK = false;
@@ -15117,11 +15131,11 @@ CK_RV SoftHSM::deriveSymmetric
 					case CKK_DES2:
 					case CKK_DES3:
 						secret->setBitLen(byteLen * 7);
-						plainKCV = ((DESKey*)secret)->getKeyCheckValue();
+						plainKCV = getKeyCheckValueAs<DESKey>(secretValue, secret->getBitLen());
 						break;
 					case CKK_AES:
 						secret->setBitLen(byteLen * 8);
-						plainKCV = ((AESKey*)secret)->getKeyCheckValue();
+						plainKCV = getKeyCheckValueAs<AESKey>(secretValue, secret->getBitLen());
 						break;
 					default:
 						bOK = false;

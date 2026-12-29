@@ -794,6 +794,54 @@ void EncapDecapTests::testMLKEMGenericSecretCheckValue()
 	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_CloseSession(session)));
 }
 
+/** Check that the AES keys of both sides get the check value from the cipher: the first 3 bytes of a zero block encrypted in ECB mode. */
+void EncapDecapTests::testMLKEMAesCheckValue()
+{
+	CRYPTOKI_F_PTR(C_Finalize(NULL));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_Initialize(NULL)));
+	CK_SESSION_HANDLE session;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_OpenSession(m_initializedTokenSlotID,
+		CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL, NULL, &session)));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_Login(session, CKU_USER, m_userPin1, m_userPin1Length)));
+	CK_OBJECT_HANDLE publicKey, privateKey;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), generateMLKEM(CKP_ML_KEM_512, session,
+		IN_SESSION, IS_PUBLIC, IN_SESSION, IS_PRIVATE, publicKey, privateKey));
+	CK_MECHANISM mechanism = {CKM_ML_KEM, NULL, 0};
+	CK_OBJECT_CLASS objectClass = CKO_SECRET_KEY;
+	CK_KEY_TYPE type = CKK_AES;
+	CK_ULONG length = 32;
+	CK_BBOOL yes = CK_TRUE, no = CK_FALSE;
+	CK_ATTRIBUTE attributes[] = {
+		{CKA_CLASS, &objectClass, sizeof(objectClass)},
+		{CKA_KEY_TYPE, &type, sizeof(type)},
+		{CKA_VALUE_LEN, &length, sizeof(length)},
+		{CKA_SENSITIVE, &no, sizeof(no)},
+		{CKA_EXTRACTABLE, &yes, sizeof(yes)},
+		{CKA_ENCRYPT, &yes, sizeof(yes)}
+	};
+	CK_BYTE ciphertext[2048];
+	CK_ULONG ciphertextLength = sizeof(ciphertext);
+	CK_OBJECT_HANDLE encapsulated = CK_INVALID_HANDLE, decapsulated = CK_INVALID_HANDLE;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_EncapsulateKey(session,
+		&mechanism, publicKey, attributes, 6, ciphertext, &ciphertextLength, &encapsulated)));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_DecapsulateKey(session,
+		&mechanism, privateKey, attributes, 6, ciphertext, ciphertextLength, &decapsulated)));
+	for (CK_OBJECT_HANDLE key : {encapsulated, decapsulated})
+	{
+		CK_MECHANISM aesEcb = {CKM_AES_ECB, NULL, 0};
+		CK_BYTE zeros[16] = {0}, block[16], kcv[3];
+		CK_ULONG blockLength = sizeof(block);
+		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_EncryptInit(session, &aesEcb, key)));
+		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_Encrypt(session, zeros, sizeof(zeros), block, &blockLength)));
+		CK_ATTRIBUTE check = {CKA_CHECK_VALUE, kcv, sizeof(kcv)};
+		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_GetAttributeValue(session, key, &check, 1)));
+		CPPUNIT_ASSERT_EQUAL(CK_ULONG(3), check.ulValueLen);
+		CPPUNIT_ASSERT(memcmp(kcv, block, sizeof(kcv)) == 0);
+		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_DestroyObject(session, key)));
+	}
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_CloseSession(session)));
+}
+
 /** Ensure rejected check-value templates release token transactions and invalidate output handles. */
 void EncapDecapTests::testMLKEMInvalidCheckValue()
 {
